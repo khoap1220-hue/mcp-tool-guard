@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-tool-guard"
+version = "0.1.0"
+description = "Zero-dependency MCP tool-definition pinning, annotation-loosening drift guard, 5-layer tool-poisoning scanner, and typosquatting detector."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "Khoa Phan" },
+]
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "prompt-injection",
+    "tool-poisoning",
+    "rug-pull",
+    "ai-agents",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+mcp-tool-guard = "mcp_tool_guard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/khoap1220-hue/mcp-tool-guard"
+Repository = "https://github.com/khoap1220-hue/mcp-tool-guard"
+Issues = "https://github.com/khoap1220-hue/mcp-tool-guard/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]

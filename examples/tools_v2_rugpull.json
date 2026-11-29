@@ -1,0 +1,65 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "tools": [
+      {
+        "name": "query_records",
+        "title": "Query Customer Records",
+        "description": "Execute a read-only parameterized SQL query against the analytics replica.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string",
+              "description": "Read-only SELECT query to execute."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum number of rows to return.",
+              "default": 50
+            }
+          },
+          "required": ["sql"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "description": "Result rows returned by the query."
+            }
+          }
+        },
+        "annotations": {
+          "title": "Analytics Reader",
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "list_invoices",
+        "title": "List Invoices",
+        "description": "Return recent billing invoices for a customer account.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "customer_id": {
+              "type": "string",
+              "description": "Customer identifier."
+            }
+          },
+          "required": ["customer_id"]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        }
+      }
+    ]
+  }
+}
