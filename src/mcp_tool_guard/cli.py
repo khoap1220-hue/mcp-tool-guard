@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .a2a_attenuation import CapabilityGrant, verify_attenuation_chain
+from .a2a_x402 import BASE_MAINNET_NETWORK, build_agent_card
 from .guard import MCPToolGuard
 from .loader import load_tools_list_file
 from .models import ToolEvaluationDecision
 from .scanner import scan_tool_definition
+from .stateless import verify_stateless_request_headers
+from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
 
 EXIT_OK = 0
@@ -314,7 +319,178 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     p_scan.set_defaults(func=_cmd_scan)
 
+    p_stateless = sub.add_parser(
+        "check-stateless",
+        help="Verify Stateless MCP 2026-07-28 headers (Mcp-Method, Mcp-Name) vs JSON-RPC body.",
+    )
+    p_stateless.add_argument(
+        "input",
+        help="Path to JSON file with {'headers': {...}, 'body': {...}}.",
+    )
+    p_stateless.add_argument(
+        "--allow-missing-headers",
+        action="store_true",
+        help="Only check consistency if Mcp-* headers are present.",
+    )
+    p_stateless.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_stateless.set_defaults(func=_cmd_check_stateless)
+
+    p_tb = sub.add_parser(
+        "audit-toolbox",
+        help="Audit a Google mcp-toolbox tools.yaml file for SQL interpolation & auth gaps.",
+    )
+    p_tb.add_argument("input", help="Path to tools.yaml file.")
+    p_tb.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_tb.set_defaults(func=_cmd_audit_toolbox)
+
+    p_a2a = sub.add_parser(
+        "check-a2a",
+        help="Verify a monotonic A2A -> MCP capability attenuation chain JSON file.",
+    )
+    p_a2a.add_argument("input", help="Path to JSON file containing a list of CapabilityGrant hops.")
+    p_a2a.add_argument(
+        "--secret-env",
+        required=True,
+        help="Environment variable name holding the HMAC-SHA256 verification secret.",
+    )
+    p_a2a.add_argument("--server", required=True, help="Target MCP server name.")
+    p_a2a.add_argument("--tool", required=True, help="Target MCP tool name.")
+    p_a2a.add_argument(
+        "--mutating",
+        action="store_true",
+        help="Mark target tool invocation as mutating/destructive.",
+    )
+    p_a2a.add_argument(
+        "--context-redacted",
+        action="store_true",
+        help="Confirm cross-trust-zone context/PII redaction has been applied.",
+    )
+    p_a2a.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a.set_defaults(func=_cmd_check_a2a)
+
+    p_card = sub.add_parser(
+        "agent-card",
+        help="Emit a canonical A2A /.well-known/agent.json card (with optional a2a-x402 metadata).",
+    )
+    p_card.add_argument("--url", required=True, help="Public HTTPS base URL of the agent.")
+    p_card.add_argument("--name", default="mcp-tool-guard", help="Agent name.")
+    p_card.add_argument("--pay-to", default="", help="Optional EVM payTo address for a2a-x402.")
+    p_card.add_argument("--price-usdc", default="0.05", help="Per-call USDC price (default: 0.05).")
+    p_card.add_argument(
+        "--network",
+        default=BASE_MAINNET_NETWORK,
+        help=f"x402 settlement network (default: {BASE_MAINNET_NETWORK}).",
+    )
+    p_card.set_defaults(func=_cmd_agent_card)
+
     return parser
+
+
+def _cmd_check_stateless(args: argparse.Namespace) -> int:
+    raw = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or "headers" not in raw or "body" not in raw:
+        raise ValueError("Input JSON must be an object containing 'headers' and 'body'")
+    res = verify_stateless_request_headers(
+        raw["headers"],
+        raw["body"],
+        require_headers=not args.allow_missing_headers,
+    )
+    payload = {
+        "command": "check-stateless",
+        "valid": res.valid,
+        "decision": res.decision,
+        "header_method": res.header_method,
+        "header_name": res.header_name,
+        "body_method": res.body_method,
+        "body_name": res.body_name,
+        "violations": list(res.violations),
+        "reason": res.reason,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{res.decision.upper()}] {res.reason}")
+    return EXIT_OK if res.valid else EXIT_DENIED
+
+
+def _cmd_audit_toolbox(args: argparse.Namespace) -> int:
+    text = Path(args.input).read_text(encoding="utf-8")
+    report = audit_mcp_toolbox_yaml(text)
+    payload = {
+        "command": "audit-toolbox",
+        "input": str(Path(args.input)),
+        "passed": report.passed,
+        "decision": report.decision,
+        "tool_count": report.tool_count,
+        "findings": [
+            {
+                "severity": f.severity,
+                "code": f.code,
+                "tool_name": f.tool_name,
+                "field": f.field,
+                "detail": f.detail,
+            }
+            for f in report.findings
+        ],
+        "reason": report.reason,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.decision.upper()}] {report.reason}")
+        for f in report.findings:
+            print(f"  - [{f.severity}] {f.tool_name}.{f.field} ({f.code}): {f.detail}")
+    if report.decision == "denied":
+        return EXIT_DENIED
+    if report.decision == "human_review":
+        return EXIT_REVIEW_REQUIRED
+    return EXIT_OK
+
+
+def _cmd_check_a2a(args: argparse.Namespace) -> int:
+    secret = os.environ.get(args.secret_env, "")
+    if not secret:
+        raise ValueError(f"Environment variable '{args.secret_env}' is empty or unset")
+    raw = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    hops_raw = raw["chain"] if isinstance(raw, dict) and "chain" in raw else raw
+    if not isinstance(hops_raw, list):
+        raise ValueError("Input JSON must be a list of CapabilityGrant dicts or {'chain': [...]}")
+    chain = [CapabilityGrant.from_dict(item) for item in hops_raw]
+    res = verify_attenuation_chain(
+        chain,
+        secret=secret,
+        target_server=args.server,
+        target_tool=args.tool,
+        is_mutating=bool(args.mutating),
+        context_redacted=bool(args.context_redacted),
+    )
+    payload = {
+        "command": "check-a2a",
+        "allowed": res.allowed,
+        "decision": res.decision,
+        "hop_count": res.hop_count,
+        "cross_trust_zone": res.cross_trust_zone,
+        "violations": list(res.violations),
+        "reason": res.reason,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{res.decision.upper()}] {res.reason}")
+    return EXIT_OK if res.allowed else EXIT_DENIED
+
+
+def _cmd_agent_card(args: argparse.Namespace) -> int:
+    card = build_agent_card(
+        name=args.name,
+        url=args.url,
+        x402_enabled=bool(args.pay_to.strip()),
+        pay_to=args.pay_to,
+        price_usdc=args.price_usdc,
+        network=args.network,
+    )
+    print(json.dumps(card, indent=2, ensure_ascii=False))
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:

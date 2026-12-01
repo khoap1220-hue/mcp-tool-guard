@@ -1,0 +1,29 @@
+sources:
+  analytics-pg:
+    kind: postgres
+    host: 127.0.0.1
+    port: 5432
+    database: analytics
+
+tools:
+  list_active_orders:
+    kind: postgres-sql
+    source: analytics-pg
+    description: Fetch active customer orders using parameterized SQL.
+    parameters:
+      - name: status
+        type: string
+        description: Order status filter.
+    statement: |
+      SELECT id, status, total_cents FROM orders WHERE status = $1 LIMIT 50;
+
+  unsafe_purge_table:
+    kind: postgres-sql
+    source: analytics-pg
+    description: Purge rows from a dynamically interpolated table name.
+    templateParameters:
+      - name: table_name
+        type: string
+        description: Target table name.
+    statement: |
+      DELETE FROM {{.table_name}} WHERE created_at < $1;

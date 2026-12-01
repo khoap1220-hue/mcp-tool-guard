@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.1.0"
-description = "Zero-dependency MCP tool-definition pinning, annotation-loosening drift guard, 5-layer tool-poisoning scanner, and typosquatting detector."
+version = "0.2.0"
+description = "Zero-dependency MCP & A2A security guardrails: canonical SHA-256 pinning, Stateless MCP 2026-07-28 header-body verification, Google mcp-toolbox auditing, 5-layer tool-poisoning scan, and monotonic A2A capability attenuation."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

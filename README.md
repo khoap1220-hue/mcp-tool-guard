@@ -1,6 +1,6 @@
 # mcp-tool-guard
 
-Zero-dependency Python 3.10+ library and CLI that pins Model Context Protocol (MCP) `tools/list` definitions with canonical SHA-256 digests, catches silent annotation-loosening rug-pulls, scans all model-visible fields for 5-layer tool poisoning, and detects edit-distance-1 / confusable server typosquatting.
+Zero-dependency Python 3.10+ library and CLI that pins Model Context Protocol (MCP) `tools/list` definitions with canonical SHA-256 digests, catches silent annotation-loosening rug-pulls, scans all model-visible fields for 5-layer tool poisoning, verifies **Stateless MCP (`2026-07-28`)** header-vs-body integrity and multi-replica consensus, audits **Google `mcp-toolbox` (`tools.yaml`)** + `MCP Apps` / `Tasks`, and enforces **monotonic A2A <-> MCP capability attenuation**.
 
 ## Why this exists
 
@@ -68,7 +68,26 @@ mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l p
 
 # 3. Standalone 5-layer poisoning + server typosquat scan
 mcp-tool-guard scan examples/tools_v1.json --server gіthub-mcp --trusted-server github-mcp
+
+# 4. Stateless MCP 2026-07-28 header-vs-body integrity check (Mcp-Method / Mcp-Name)
+mcp-tool-guard check-stateless examples/stateless_desync_request.json
+
+# 5. Zero-dependency Google mcp-toolbox (tools.yaml) SQL interpolation & auth auditor
+mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml
+
+# 6. Verify monotonic cross-hop A2A -> MCP capability attenuation chain
+mcp-tool-guard check-a2a chain.json --secret-env MCP_GUARD_SECRET --server analytics-mcp --tool query_records
+
+# 7. Emit a canonical A2A /.well-known/agent.json card (optional a2a-x402 v2 Base USDC pricing)
+mcp-tool-guard agent-card --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
 ```
+
+## New in `v0.2.0`: Stateless MCP (`2026-07-28`), Google `mcp-toolbox`, and A2A Guardrails
+
+- **Stateless MCP `2026-07-28` (`stateless.py`):** Verifies 1:1 parity between `Mcp-Method` / `Mcp-Name` routing headers and the JSON-RPC body (blocking header-vs-payload desync, duplicate headers, BiDi/control chars, and batch smuggling), plus `verify_replica_consensus()` to catch split-brain `tools/list` drift across stateless replicas behind Cloud Run / Apigee / load balancers.
+- **Google `mcp-toolbox` & `MCP Apps` / `Tasks` (`toolbox_audit.py`):** Zero-dependency `tools.yaml` auditor catching `{{.param}}` SQL template interpolation, unauthenticated mutating SQL (`INSERT`/`UPDATE`/`DELETE`/`DROP` without `authRequired`), and 5-layer prompt injection; plus `scan_mcp_app_metadata()` and HMAC-SHA256 stateless `Tasks` handle ownership bindings (`issue_task_handle_binding` / `verify_task_handle_binding`).
+- **Monotonic A2A Capability Attenuation (`a2a_attenuation.py`):** Cryptographically linked (`HMAC-SHA256` + `prev_digest`) delegation chain ensuring `ADK -> RemoteA2aAgent -> MCP` hops can only narrow `allowed_servers`, `allowed_tools`, `allow_mutating`, `expires_at`, and `max_depth`—and enforce context redaction across trust-zone boundaries.
+- **A2A Agent Card & `a2a-x402` v2 (`a2a_x402.py`):** Spec-aligned `/.well-known/agent.json` generator and exact-`Decimal` USDC atomic-unit / `x402Version: 2` HTTP 402 envelope helpers (`eip155:8453`).
 
 ## Security invariants
 
@@ -107,9 +126,13 @@ src/mcp_tool_guard/
 │                 #   L5: Sliding-window structural indicator proximity & imperative verb density
 ├── typosquat.py  # Damerau-Levenshtein edit-distance-1 & confusable/separator server spoof detector
 ├── audit.py      # Append-only SHA-256 hash-chained AuditLog with JSONL serialization
-├── guard.py      # Stateful MCPToolGuard, lockfile I/O, separation-of-duties drift promotion
-├── loader.py     # Parser for standard MCP tools/list, JSON-RPC 2.0, array, and multi-server JSON
-└── cli.py        # Zero-dependency CLI (`pin`, `verify`, `scan`)
+├── guard.py           # Stateful MCPToolGuard, lockfile I/O, separation-of-duties drift promotion
+├── loader.py          # Parser for standard MCP tools/list, JSON-RPC 2.0, array, and multi-server JSON
+├── stateless.py       # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
+├── toolbox_audit.py   # Zero-dep Google mcp-toolbox tools.yaml, MCP Apps UI, and Tasks handle auditor
+├── a2a_attenuation.py # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
+├── a2a_x402.py        # A2A /.well-known/agent.json generator & exact-Decimal x402 v2 helpers
+└── cli.py             # Zero-dependency CLI (`pin`, `verify`, `scan`, `check-stateless`, `audit-toolbox`, `check-a2a`, `agent-card`)
 ```
 
 ## License

@@ -1,0 +1,17 @@
+{
+  "headers": {
+    "Mcp-Method": "tools/call",
+    "Mcp-Name": "query_records"
+  },
+  "body": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "tools/call",
+    "params": {
+      "name": "delete_records",
+      "arguments": {
+        "table": "invoices"
+      }
+    }
+  }
+}

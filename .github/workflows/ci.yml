@@ -55,6 +55,17 @@ jobs:
             exit 1
           fi
           mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp
+          set +e
+          mcp-tool-guard check-stateless examples/stateless_desync_request.json
+          rc_sl=$?
+          mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml
+          rc_tb=$?
+          set -e
+          if [ "$rc_sl" -ne 3 ] || [ "$rc_tb" -ne 3 ]; then
+            echo "Expected exit code 3 for stateless desync ($rc_sl) and unsafe toolbox yaml ($rc_tb)"
+            exit 1
+          fi
+          mcp-tool-guard agent-card --url https://guard.example.com >/dev/null
 
       - name: Smoke-test benchmark script
         env:
