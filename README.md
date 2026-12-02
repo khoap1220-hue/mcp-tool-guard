@@ -1,6 +1,6 @@
 # mcp-tool-guard
 
-Zero-dependency Python 3.10+ library and CLI that pins Model Context Protocol (MCP) `tools/list` definitions with canonical SHA-256 digests, catches silent annotation-loosening rug-pulls, scans all model-visible fields for 5-layer tool poisoning, verifies **Stateless MCP (`2026-07-28`)** header-vs-body integrity and multi-replica consensus, audits **Google `mcp-toolbox` (`tools.yaml`)** + `MCP Apps` / `Tasks`, and enforces **monotonic A2A <-> MCP capability attenuation**.
+Zero-dependency Python 3.10+ library and CLI guarding **both MCP and A2A Protocol Specification v1.0**: pins MCP `tools/list` and **A2A v1.0 `AgentCard`** definitions with canonical SHA-256 (**RFC 8785 JCS**), verifies **RFC 7515 JWS `AgentCardSignature`** entries, runs static & structural **`A2ABreak` (`arXiv:2609.10871`)** audits (`A2A-01..07`) including **AP2 / x402** integer spend-cap delegation checks, verifies **Stateless MCP (`2026-07-28`)** header-vs-body integrity and multi-replica consensus, audits **Google `mcp-toolbox` (`tools.yaml`)**, and scans all model-visible fields for 5-layer tool poisoning.
 
 ## Why this exists
 
@@ -80,7 +80,37 @@ mcp-tool-guard check-a2a chain.json --secret-env MCP_GUARD_SECRET --server analy
 
 # 7. Emit a canonical A2A /.well-known/agent.json card (optional a2a-x402 v2 Base USDC pricing)
 mcp-tool-guard agent-card --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
+
+# 8. A2A v1.0 AgentCard RFC 8785 JCS pinning, rug-pull drift check, A2ABreak audit & AP2/x402 delegation guard
+mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json
+mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json
+mcp-tool-guard a2a-audit examples/agent_card_v1.json --json
+mcp-tool-guard a2a-delegation-audit examples/a2a_delegation_escalation.json --json
 ```
+
+## New in `v0.3.0`: A2A Protocol Specification v1.0 & `A2ABreak` (`arXiv:2609.10871`) Guardrails
+
+`mcp-tool-guard` now protects **both MCP and A2A v1.0** with zero runtime dependencies (Python 3.10+ stdlib only):
+
+- **RFC 8785 JCS Canonical JSON & `AgentCard` Pinning (`a2a_guard.py`):** Exact UTF-16 code-unit property sorting and ES6 deterministic number serialization (`jcs_canonicalize_str` / `jcs_canonicalize_bytes`) with tamper-evident SHA-256 lockfiles (`a2a-pin` / `a2a-verify`, exit code `2` on any drift across `name`, `url`, `version`, `capabilities`, `skills`, `securitySchemes`, `authentication`, or `signatures`).
+- **RFC 7515 JWS `AgentCardSignature` Verifier:** Blocks unsigned cards (`A2A_UNSIGNED_CARD`), `alg: "none"` downgrades (`A2A_JWS_ALG_NONE`), disallowed algorithms, `jku`/`x5u` remote key injection, embedded payload mismatch, and expired/future `exp`/`nbf`. Verifies `HS256`/`HS384`/`HS512` natively in stdlib `hmac`/`hashlib`, and supports optional `EdDSA` (Ed25519) / `ES256` / `RS256` verification via `cryptography` if installed (with graceful stdlib fallback).
+- **`A2ABreak` (`arXiv:2609.10871`) 7-Vector Scanner (`A2A-01..A2A-07`):**
+  - `A2A-01`: Unsigned/unattested `AgentCard`, JWS tampering, issuer domain mismatch (`url` vs `provider.url`), and `jku`/`x5u` key injection.
+  - `A2A-02`: Cleartext HTTP / dangerous schemes & SSRF-prone endpoints or `pushNotification` webhooks (IPv4/IPv6 loopback, RFC 1918, link-local/cloud metadata `169.254.169.254`, ULA `fc00::/7`, IPv4-mapped IPv6, decimal/hex/octal obfuscated IPs, `localhost`).
+  - `A2A-03`: 5-layer indirect prompt-injection & tool-poisoning scan across `AgentSkill` descriptions, `examples`, and `Artifact` text (HTML comments, BiDi overrides, zero-width chars, UTS #39 homoglyphs, Unicode Tags, exfiltration patterns).
+  - `A2A-04`: Missing/over-broad authentication (`securitySchemes` absent, empty `{}` anonymous fallback, HTTP Basic / query API keys, wildcard `*` OAuth scopes).
+  - `A2A-05`: Cross-client `taskId` / `contextId` predictability, low entropy, missing tenant/client binding, and cross-tenant collision checks.
+  - `A2A-06`: Multi-hop `A2A -> MCP` + `AP2`/`x402` Payment Mandate confused-deputy audit enforcing monotonic capability narrowing, **strict integer-only minor-unit spend-cap attenuation** (zero float money math), `mandate_id` & `idempotency_key` enforcement, and wildcard `*` rejection.
+  - `A2A-07`: Post-trust `AgentCard` rug-pull drift detection against pinned JCS lockfiles.
+
+### 2-command reproducible A2A v1.0 rug-pull demo
+
+```bash
+mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json
+mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json
+```
+
+`a2a-verify` immediately exits with code `2`, flagging `A2A-07` (`A2A_RUGPULL_SECURITY_DOWNGRADE`, `A2A_RUGPULL_SKILL_MUTATION`, `A2A_CARD_PIN_DRIFT`), `A2A-03` (`A2A_SKILL_OR_ARTIFACT_POISONING`), and `A2A-04` (`A2A_MISSING_SECURITY_SCHEMES`).
 
 ## New in `v0.2.0`: Stateless MCP (`2026-07-28`), Google `mcp-toolbox`, and A2A Guardrails
 
@@ -131,8 +161,9 @@ src/mcp_tool_guard/
 ├── stateless.py       # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
 ├── toolbox_audit.py   # Zero-dep Google mcp-toolbox tools.yaml, MCP Apps UI, and Tasks handle auditor
 ├── a2a_attenuation.py # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
+├── a2a_guard.py       # A2A v1.0 RFC 8785 JCS pinning, RFC 7515 JWS verifier, A2ABreak (A2A-01..07) & AP2/x402 guard
 ├── a2a_x402.py        # A2A /.well-known/agent.json generator & exact-Decimal x402 v2 helpers
-└── cli.py             # Zero-dependency CLI (`pin`, `verify`, `scan`, `check-stateless`, `audit-toolbox`, `check-a2a`, `agent-card`)
+└── cli.py             # Zero-dependency CLI (`pin`, `verify`, `scan`, `check-stateless`, `audit-toolbox`, `check-a2a`, `agent-card`, `a2a-audit`, `a2a-pin`, `a2a-verify`, `a2a-delegation-audit`)
 ```
 
 ## License

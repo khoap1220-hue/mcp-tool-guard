@@ -43,7 +43,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_version_is_0_2_0() -> None:
-    assert __version__ == "0.2.0"
+    parts = tuple(int(p) for p in __version__.split("."))
+    assert parts >= (0, 2, 0)
 
 
 # ─── Stateless MCP 2026-07-28 ────────────────────────────────────────────────

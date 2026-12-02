@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.2.0"
-description = "Zero-dependency MCP & A2A security guardrails: canonical SHA-256 pinning, Stateless MCP 2026-07-28 header-body verification, Google mcp-toolbox auditing, 5-layer tool-poisoning scan, and monotonic A2A capability attenuation."
+version = "0.3.0"
+description = "Zero-dependency MCP & A2A v1.0 security guardrails: RFC 8785 JCS AgentCard pinning, RFC 7515 JWS verification, A2ABreak scanner, AP2/x402 delegation guard, Stateless MCP 2026-07-28, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,11 +15,16 @@ authors = [
 ]
 keywords = [
     "mcp",
+    "a2a",
     "model-context-protocol",
+    "agent2agent",
+    "a2abreak",
     "security",
     "prompt-injection",
     "tool-poisoning",
     "rug-pull",
+    "jws",
+    "x402",
     "ai-agents",
 ]
 classifiers = [

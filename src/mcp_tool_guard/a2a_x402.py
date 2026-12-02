@@ -70,7 +70,7 @@ def build_agent_card(
         "Stateless MCP 2026-07-28 header-body consistency, Google mcp-toolbox YAML auditing, "
         "and monotonic A2A capability attenuation."
     ),
-    version: str = "0.2.0",
+    version: str = "0.3.0",
     provider_org: str = "Khoa Phan Engineering",
     provider_url: str = "https://khoaphan.dev/services/",
     skills: Sequence[dict[str, Any]] | None = None,

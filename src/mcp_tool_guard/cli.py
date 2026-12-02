@@ -11,6 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from .a2a_attenuation import CapabilityGrant, verify_attenuation_chain
+from .a2a_guard import (
+    audit_a2a_delegation,
+    audit_agent_card,
+    load_agent_card_lockfile,
+    pin_agent_card,
+    save_agent_card_lockfile,
+    select_pinned_card_record,
+    verify_agent_card_pin,
+)
 from .a2a_x402 import BASE_MAINNET_NETWORK, build_agent_card
 from .guard import MCPToolGuard
 from .loader import load_tools_list_file
@@ -23,6 +32,7 @@ from .typosquat import check_server_typosquat
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_REVIEW_REQUIRED = 2
+EXIT_A2A_FINDING = 2
 EXIT_DENIED = 3
 
 
@@ -247,7 +257,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-tool-guard",
-        description="Pin, verify, and scan MCP tools/list JSON definitions.",
+        description="Pin, verify, and audit MCP tools/list and A2A v1.0 AgentCard definitions.",
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -383,6 +393,139 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_card.set_defaults(func=_cmd_agent_card)
 
+    p_a2a_audit = sub.add_parser(
+        "a2a-audit",
+        help="Run A2A v1.0 & A2ABreak (A2A-01..05) + RFC 7515 JWS audit on an AgentCard JSON.",
+    )
+    p_a2a_audit.add_argument("input", help="Path to A2A v1.0 AgentCard JSON file.")
+    p_a2a_audit.add_argument(
+        "--hmac-secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
+    )
+    p_a2a_audit.add_argument(
+        "--public-key",
+        default="",
+        help="Optional path to PEM public key for asymmetric JWS verification (if installed).",
+    )
+    p_a2a_audit.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="Allow unsigned AgentCards without flagging A2A_UNSIGNED_CARD.",
+    )
+    p_a2a_audit.add_argument(
+        "--webhook-url",
+        action="append",
+        help="Optional pushNotification webhook URL to check for HTTPS/SSRF (repeatable).",
+    )
+    p_a2a_audit.add_argument(
+        "--task-context",
+        default="",
+        help="Optional path to JSON file with taskId/contextId/tenantId/clientId for A2A-05.",
+    )
+    p_a2a_audit.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+    p_a2a_audit.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a_audit.set_defaults(func=_cmd_a2a_audit)
+
+    p_a2a_pin = sub.add_parser(
+        "a2a-pin",
+        help="Audit and pin an A2A v1.0 AgentCard into an RFC 8785 JCS SHA-256 lockfile.",
+    )
+    p_a2a_pin.add_argument("input", help="Path to A2A v1.0 AgentCard JSON file.")
+    p_a2a_pin.add_argument(
+        "-o",
+        "--output",
+        default="a2a-card.lock.json",
+        help="Destination lockfile path (default: a2a-card.lock.json).",
+    )
+    p_a2a_pin.add_argument(
+        "--hmac-secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
+    )
+    p_a2a_pin.add_argument(
+        "--public-key",
+        default="",
+        help="Optional path to PEM public key for asymmetric JWS verification.",
+    )
+    p_a2a_pin.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="Allow pinning unsigned AgentCards cleanly.",
+    )
+    p_a2a_pin.add_argument(
+        "--force-write",
+        action="store_true",
+        help="Write lockfile even if A2ABreak audit reports findings.",
+    )
+    p_a2a_pin.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+    p_a2a_pin.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a_pin.set_defaults(func=_cmd_a2a_pin)
+
+    p_a2a_ver = sub.add_parser(
+        "a2a-verify",
+        help="Verify an A2A v1.0 AgentCard against a pinned JCS lockfile (exit 2 on drift).",
+    )
+    p_a2a_ver.add_argument("input", help="Path to current/live A2A v1.0 AgentCard JSON file.")
+    p_a2a_ver.add_argument(
+        "-l",
+        "--lockfile",
+        required=True,
+        help="Path to previously generated A2A AgentCard lockfile JSON.",
+    )
+    p_a2a_ver.add_argument(
+        "--hmac-secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
+    )
+    p_a2a_ver.add_argument(
+        "--public-key",
+        default="",
+        help="Optional path to PEM public key for asymmetric JWS verification.",
+    )
+    p_a2a_ver.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="Allow unsigned AgentCards during verification (pin drift still fails).",
+    )
+    p_a2a_ver.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+    p_a2a_ver.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a_ver.set_defaults(func=_cmd_a2a_verify)
+
+    p_a2a_del = sub.add_parser(
+        "a2a-delegation-audit",
+        help="Audit multi-hop A2A -> MCP delegation and AP2/x402 payment mandates (A2A-06).",
+    )
+    p_a2a_del.add_argument("input", help="Path to A2A delegation + payment mandate JSON file.")
+    p_a2a_del.add_argument(
+        "--secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for signed CapabilityGrant chains.",
+    )
+    p_a2a_del.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for expiry checks.",
+    )
+    p_a2a_del.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a_del.set_defaults(func=_cmd_a2a_delegation_audit)
+
     return parser
 
 
@@ -491,6 +634,164 @@ def _cmd_agent_card(args: argparse.Namespace) -> int:
     )
     print(json.dumps(card, indent=2, ensure_ascii=False))
     return EXIT_OK
+
+
+def _resolve_optional_a2a_keys(args: argparse.Namespace) -> tuple[str | None, str | None]:
+    hmac_secret: str | None = None
+    if getattr(args, "hmac_secret_env", ""):
+        env_name = str(args.hmac_secret_env).strip()
+        val = os.environ.get(env_name, "")
+        if not val:
+            raise ValueError(f"Environment variable '{env_name}' is empty or unset")
+        hmac_secret = val
+    pub_pem: str | None = None
+    if getattr(args, "public_key", ""):
+        pub_pem = Path(str(args.public_key)).read_text(encoding="utf-8")
+    return hmac_secret, pub_pem
+
+
+def _load_json_object(path_str: str, label: str) -> dict[str, Any]:
+    raw = json.loads(Path(path_str).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} JSON must be a top-level object")
+    return raw
+
+
+def _cmd_a2a_audit(args: argparse.Namespace) -> int:
+    card = _load_json_object(args.input, "AgentCard")
+    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    task_ctx = (
+        _load_json_object(args.task_context, "TaskContext") if args.task_context else None
+    )
+    report = audit_agent_card(
+        card,
+        hmac_secret=hmac_secret,
+        public_key_pem=pub_pem,
+        allow_unsigned=bool(args.allow_unsigned),
+        now_epoch=args.now,
+        webhook_urls=tuple(args.webhook_url or ()),
+        task_context=task_ctx,
+    )
+    payload = {
+        "command": "a2a-audit",
+        "input": str(Path(args.input)),
+        **report.to_dict(),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.decision.upper()}] {report.reason}")
+        for sc in report.signature_checks:
+            print(
+                f"  sig[{sc.index}] alg={sc.algorithm or '?'} kid={sc.key_id or '-'} "
+                f"status={sc.status} verified={sc.cryptographically_verified}"
+            )
+        for f in report.findings:
+            print(f"  - [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+    return EXIT_OK if report.passed else EXIT_A2A_FINDING
+
+
+def _cmd_a2a_pin(args: argparse.Namespace) -> int:
+    card = _load_json_object(args.input, "AgentCard")
+    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    audit_rep = audit_agent_card(
+        card,
+        hmac_secret=hmac_secret,
+        public_key_pem=pub_pem,
+        allow_unsigned=bool(args.allow_unsigned),
+        now_epoch=args.now,
+    )
+    rec = pin_agent_card(card)
+    write_lockfile = audit_rep.passed or bool(args.force_write)
+    if write_lockfile:
+        save_agent_card_lockfile([rec], args.output)
+
+    payload = {
+        "command": "a2a-pin",
+        "input": str(Path(args.input)),
+        "lockfile": str(Path(args.output)),
+        "lockfile_written": write_lockfile,
+        "agent_name": rec.agent_name,
+        "agent_url": rec.agent_url,
+        "pinned_digest": rec.pinned_digest,
+        "signed_payload_digest": rec.signed_payload_digest,
+        "passed": audit_rep.passed,
+        "decision": audit_rep.decision,
+        "findings": [f.to_dict() for f in audit_rep.findings],
+        "reason": audit_rep.reason,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f"[{audit_rep.decision.upper()}] {rec.agent_name} "
+            f"jcs_sha256={rec.pinned_digest[:12]}.. — {audit_rep.reason}"
+        )
+        for f in audit_rep.findings:
+            print(f"  - [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+        if write_lockfile:
+            print(f"Wrote A2A AgentCard lockfile to {args.output}")
+        else:
+            print("Lockfile NOT written due to findings (pass --force-write to override).")
+    return EXIT_OK if audit_rep.passed else EXIT_A2A_FINDING
+
+
+def _cmd_a2a_verify(args: argparse.Namespace) -> int:
+    card = _load_json_object(args.input, "AgentCard")
+    records = load_agent_card_lockfile(args.lockfile)
+    pinned = select_pinned_card_record(records, card)
+    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    report = verify_agent_card_pin(
+        card,
+        pinned,
+        hmac_secret=hmac_secret,
+        public_key_pem=pub_pem,
+        allow_unsigned=bool(args.allow_unsigned),
+        now_epoch=args.now,
+    )
+    payload = {
+        "command": "a2a-verify",
+        "input": str(Path(args.input)),
+        "lockfile": str(Path(args.lockfile)),
+        **report.to_dict(),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.decision.upper()}] {report.reason}")
+        if report.changed_fields:
+            print(f"  changed_fields: {', '.join(report.changed_fields)}")
+        for f in report.findings:
+            print(f"  - [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+    return EXIT_OK if report.passed else EXIT_A2A_FINDING
+
+
+def _cmd_a2a_delegation_audit(args: argparse.Namespace) -> int:
+    bundle = _load_json_object(args.input, "DelegationBundle")
+    secret: str | None = None
+    if args.secret_env:
+        env_name = str(args.secret_env).strip()
+        val = os.environ.get(env_name, "")
+        if not val:
+            raise ValueError(f"Environment variable '{env_name}' is empty or unset")
+        secret = val
+    report = audit_a2a_delegation(
+        bundle,
+        hmac_secret=secret,
+        now_epoch=args.now,
+    )
+    payload = {
+        "command": "a2a-delegation-audit",
+        "input": str(Path(args.input)),
+        **report.to_dict(),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.decision.upper()}] {report.reason}")
+        for f in report.findings:
+            print(f"  - [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+    return EXIT_OK if report.passed else EXIT_A2A_FINDING
 
 
 def main(argv: Sequence[str] | None = None) -> int:

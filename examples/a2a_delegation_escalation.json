@@ -1,0 +1,53 @@
+{
+  "hops": [
+    {
+      "issuer": "user:alice",
+      "subject": "orchestrator-agent",
+      "allowed_servers": [
+        "billing-mcp"
+      ],
+      "allowed_tools": [
+        "charge_invoice",
+        "read_invoice"
+      ],
+      "allowed_scopes": [
+        "billing:pay",
+        "billing:read"
+      ],
+      "allow_mutating": true,
+      "expires_at": 4102444800,
+      "max_depth": 2,
+      "max_spend_minor_units": 100000,
+      "currency": "USDC"
+    },
+    {
+      "issuer": "orchestrator-agent",
+      "subject": "sub-agent-payments",
+      "allowed_servers": [
+        "billing-mcp"
+      ],
+      "allowed_tools": [
+        "charge_invoice"
+      ],
+      "allowed_scopes": [
+        "billing:pay"
+      ],
+      "allow_mutating": true,
+      "expires_at": 4102444200,
+      "max_depth": 1,
+      "max_spend_minor_units": 250000,
+      "currency": "USDC"
+    }
+  ],
+  "target_server": "billing-mcp",
+  "target_tool": "charge_invoice",
+  "is_mutating": true,
+  "payment_mandate": {
+    "protocol": "x402",
+    "mandate_id": "mnd_demo_001",
+    "amount_minor_units": 200000,
+    "currency": "USDC",
+    "slippage_bps": 0,
+    "expires_at": 4102444000
+  }
+}
