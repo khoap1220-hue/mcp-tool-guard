@@ -108,8 +108,8 @@ def _clean_signed_card(**overrides: Any) -> dict[str, Any]:
 # ─── Version & Package Surface ────────────────────────────────────────────────
 
 
-def test_version_is_0_3_0() -> None:
-    assert __version__ == "0.3.0"
+def test_version_is_0_4_0() -> None:
+    assert __version__ == "0.4.0"
 
 
 # ─── 1. RFC 8785 JCS Canonical JSON Serialization ────────────────────────────
@@ -287,8 +287,15 @@ def test_jws_asymmetric_graceful_fallback_when_cryptography_absent(
         "signatures": [{"protected": ed_hdr, "signature": _b64url(b"x" * 64)}],
     }
 
-    # Without public key: structurally valid, clear status
-    checks_nokey, f_nokey = verify_agent_card_signatures(ed_card)
+    # Default (require_crypto_verification=True): fails closed against forged/unverified sigs!
+    checks_strict, f_strict = verify_agent_card_signatures(ed_card)
+    assert any(f.code == "A2A_JWS_UNVERIFIED_SIGNATURE" for f in f_strict)
+    assert checks_strict[0].status == "STRUCTURALLY_VALID_NO_PUBLIC_KEY"
+
+    # Explicit structural-only opt-in (require_crypto_verification=False): 0 findings, clear status
+    checks_nokey, f_nokey = verify_agent_card_signatures(
+        ed_card, require_crypto_verification=False
+    )
     assert f_nokey == ()
     assert checks_nokey[0].status == "STRUCTURALLY_VALID_NO_PUBLIC_KEY"
 
@@ -301,9 +308,17 @@ def test_jws_asymmetric_graceful_fallback_when_cryptography_absent(
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", _block_crypto)
+    checks_fb_strict, f_fb_strict = verify_agent_card_signatures(
+        ed_card,
+        public_key_pem="-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfake\n-----END PUBLIC KEY-----",
+    )
+    assert any(f.code == "A2A_JWS_UNVERIFIED_SIGNATURE" for f in f_fb_strict)
+    assert checks_fb_strict[0].status == "UNVERIFIED_OPTIONAL_CRYPTO_UNAVAILABLE"
+
     checks_fb, f_fb = verify_agent_card_signatures(
         ed_card,
         public_key_pem="-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfake\n-----END PUBLIC KEY-----",
+        require_crypto_verification=False,
     )
     assert f_fb == ()
     assert checks_fb[0].cryptographically_verified is False
@@ -770,28 +785,41 @@ def test_cli_a2a_subcommands_end_to_end(
 
     monkeypatch.setenv("A2A_DEMO_HMAC", "example-demo-hmac-key-not-for-prod")
 
-    # 1. a2a-audit on clean signed example -> exit 0 + verified HS256
-    rc_audit = cli_main(["a2a-audit", v1_path, "--hmac-secret-env", "A2A_DEMO_HMAC", "--json"])
+    # 1. a2a-audit on clean signed v1.0 example -> exit 0 + verified HS256 (even with --strict-v1!)
+    rc_audit = cli_main(
+        ["a2a-audit", v1_path, "--hmac-secret-env", "A2A_DEMO_HMAC", "--strict-v1", "--json"]
+    )
     assert rc_audit == EXIT_OK
     out_audit = json.loads(capsys.readouterr().out)
     assert out_audit["passed"] is True
     assert out_audit["signature_checks"][0]["cryptographically_verified"] is True
 
-    # 2. a2a-pin -> exit 0 & writes lockfile
-    rc_pin = cli_main(["a2a-pin", v1_path, "-o", lock_path, "--json"])
+    # 1b. a2a-pin without HMAC key fails closed on unverified symmetric JWS -> exit 2
+    rc_pin_nokey = cli_main(["a2a-pin", v1_path, "-o", lock_path, "--json"])
+    assert rc_pin_nokey == EXIT_A2A_FINDING
+    capsys.readouterr()
+
+    # 2. a2a-pin with key -> exit 0 & writes lockfile
+    rc_pin = cli_main(
+        ["a2a-pin", v1_path, "-o", lock_path, "--hmac-secret-env", "A2A_DEMO_HMAC", "--json"]
+    )
     assert rc_pin == EXIT_OK
     out_pin = json.loads(capsys.readouterr().out)
     assert out_pin["lockfile_written"] is True
     assert Path(lock_path).is_file()
 
     # 3. a2a-verify v1 against lockfile -> exit 0
-    rc_v1 = cli_main(["a2a-verify", v1_path, "-l", lock_path, "--json"])
+    rc_v1 = cli_main(
+        ["a2a-verify", v1_path, "-l", lock_path, "--hmac-secret-env", "A2A_DEMO_HMAC", "--json"]
+    )
     assert rc_v1 == EXIT_OK
     out_v1 = json.loads(capsys.readouterr().out)
     assert out_v1["matched"] is True
 
     # 4. a2a-verify v2 rug-pull against lockfile -> exit 2
-    rc_v2 = cli_main(["a2a-verify", v2_path, "-l", lock_path, "--json"])
+    rc_v2 = cli_main(
+        ["a2a-verify", v2_path, "-l", lock_path, "--hmac-secret-env", "A2A_DEMO_HMAC", "--json"]
+    )
     assert rc_v2 == EXIT_A2A_FINDING
     out_v2 = json.loads(capsys.readouterr().out)
     assert out_v2["matched"] is False

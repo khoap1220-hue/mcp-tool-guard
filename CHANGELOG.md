@@ -2,6 +2,28 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [0.4.0] - 2026-12-03
+
+### Security & A2A v1.0.1 Conformance Hardening
+- **Native A2A v1.0 Proto3 `oneof` `SecurityScheme` & `securityRequirements` (`G-01`, `G-02`, `G-05`):**
+  - `_audit_a2a_authentication()` now natively inspects A2A v1.0 Proto3 `oneof` security schemes (`apiKeySecurityScheme.location`, `httpAuthSecurityScheme.scheme`, `oauth2SecurityScheme.flows` including deprecated `implicit`/`password` flows and missing `pkceRequired`, `openIdConnectSecurityScheme`, `mtlsSecurityScheme`) alongside backward-compatible v0.3 OpenAPI keys.
+  - Added card-level and skill-level `securityRequirements[*].schemes.<id>.list` checks plus `capabilities.extendedAgentCard` auth and rug-pull drift classification (`A2A_RUGPULL_SECURITY_DOWNGRADE`).
+- **Fail-Closed JWS Signature Verification & JWKS/`kid` Support (`G-03`, `G-07`):**
+  - Eliminated the fail-open forged-signature bypass: `verify_agent_card_signatures()`, `audit_agent_card()`, and `verify_agent_card_pin()` now default to `require_crypto_verification=True` (emitting `HIGH: A2A_JWS_UNVERIFIED_SIGNATURE` unless a signature cryptographically verifies or the caller explicitly passes `require_crypto_verification=False` / CLI `--allow-unverified-signature`).
+  - Added `jwks` (RFC 7517 `OKP`/`EC`/`RSA` keyset selection by `kid`), `public_keys_by_kid`, `revoked_kids` (`CARD-SIGN-004`), `trusted_jku_origins`, `PS384`/`PS512`/`Ed448` support, `CARD-SIGN-003` protected-header `kid` enforcement, RFC 7797 `b64: false` and RFC 7515 `crit` rejection, and default rejection of symmetric `HS256`/`HS384`/`HS512` on public AgentCards unless explicitly enabled.
+- **Normative A2A v1.0 gRPC Authority & OAuth2/OIDC SSRF Auditing (`G-04`, `G-08`):**
+  - `check_url_ssrf_and_tls()` and `_audit_issuer_domain_consistency()` now accept valid A2A v1.0 gRPC `hostname:port` authorities (`a2a.proto:346-347`) with zero false positives while enforcing SSRF IP/hostname checks, plaintext port 80 blocking, and `provider.url` domain parity.
+  - Added SSRF/HTTPS scanning across all outbound OAuth2 & OIDC URLs inside `securitySchemes` (`openIdConnectUrl`, `oauth2MetadataUrl`, `authorizationUrl`, `tokenUrl`, `refreshUrl`, `deviceAuthorizationUrl`).
+- **A2A v1.0 `Part` Scanner, Scanner-Bypass Fix, Strict Raw-JSON & Multi-Tenancy (`G-09`..`G-13`):**
+  - Added `audit_a2a_parts()` guarding `Part.url` SSRF, base64-decoded `Part.raw` prompt-injection & executable magic-byte smuggling (`ELF`/`MZ`/`Mach-O`/`#!`), `Part.filename` traversal, and active `Part.mediaType` (`text/html`, `image/svg+xml`).
+  - Scoped `"signature"`/`"protected"` text-scanner exclusion strictly to top-level `AgentCard.signatures[*]` so nested artifact/extension payloads cannot evade the 5-layer scanner.
+  - Added `parse_strict_agent_card_json()` and `audit_agent_card_json()` rejecting duplicate JSON object keys and snake_case/camelCase dual-key smuggling (`a2a-tck#261` `S4-REJECT-005`), wired automatically into `a2a-audit`, `a2a-pin`, and `a2a-verify`.
+  - Normalized normative A2A v1.0 `tenant` in `audit_a2a_task_context()` with `AgentInterface.tenant` parity (`CARD-CLIENT-001`) and added `--strict-v1` / `strict_v1=True` ACTS schema enforcement.
+- **Payee-Address Binding in `audit_a2a_delegation()` (`arXiv:2612.03456v1`):**
+  - Added monotonic `allowed_payees` narrowing across delegation hops and `payment_mandate.pay_to` / `payee` authorization checks to prevent merchant payee-address dropping or substitution.
+- **True A2A v1.0.1 Card Generator & Fixtures (`G-06`):**
+  - Upgraded `build_agent_card()` (default `/.well-known/agent-card.json` with `supportedInterfaces`, Proto3 `oneof` `securitySchemes`, `securityRequirements`, `capabilities.extendedAgentCard`; opt-in `legacy_v03=True`) and updated `examples/agent_card_v1.json` & `examples/agent_card_v2_rugpull.json` to pass `--strict-v1`.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

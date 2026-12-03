@@ -78,17 +78,24 @@ mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml
 # 6. Verify monotonic cross-hop A2A -> MCP capability attenuation chain
 mcp-tool-guard check-a2a chain.json --secret-env MCP_GUARD_SECRET --server analytics-mcp --tool query_records
 
-# 7. Emit a canonical A2A /.well-known/agent.json card (optional a2a-x402 v2 Base USDC pricing)
+# 7. Emit a canonical A2A v1.0 /.well-known/agent-card.json (optional a2a-x402 v2 Base USDC pricing)
 mcp-tool-guard agent-card --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
 
-# 8. A2A v1.0 AgentCard RFC 8785 JCS pinning, rug-pull drift check, A2ABreak audit & AP2/x402 delegation guard
-mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json
-mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json
-mcp-tool-guard a2a-audit examples/agent_card_v1.json --json
+# 8. A2A v1.0 AgentCard RFC 8785 JCS pinning, strict v1.0 audit, rug-pull drift & AP2/x402 guard
+export A2A_DEMO_HMAC="example-demo-hmac-key-not-for-prod"
+mcp-tool-guard a2a-audit examples/agent_card_v1.json --hmac-secret-env A2A_DEMO_HMAC --strict-v1 --json
+mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
+mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
 mcp-tool-guard a2a-delegation-audit examples/a2a_delegation_escalation.json --json
 ```
 
-## New in `v0.3.0`: A2A Protocol Specification v1.0 & `A2ABreak` (`arXiv:2609.10871`) Guardrails
+## New in `v0.4.0`: Full A2A v1.0.1 Conformance, Fail-Closed JWS/JWKS & Commerce Payee Binding
+
+- **Native A2A v1.0 Proto3 `oneof` `SecurityScheme` & `securityRequirements`:** Audits `apiKeySecurityScheme.location`, `httpAuthSecurityScheme`, `oauth2SecurityScheme` (including deprecated `implicit`/`password` flows and missing `pkceRequired`), `openIdConnectSecurityScheme`, `mtlsSecurityScheme`, card/skill-level `securityRequirements`, and `capabilities.extendedAgentCard`.
+- **Fail-Closed JWS/JWKS Verification:** Rejects unverified/forged signatures by default (`require_crypto_verification=True`), supports RFC 7517 `jwks` (`OKP`/`EC`/`RSA`) & `kid` key selection, `revoked_kids`, `PS384`/`PS512`/`Ed448`, `CARD-SIGN-003` `kid` checks, `b64: false` / `crit` rejection, and public-card symmetric algorithm blocking.
+- **gRPC Authority + OAuth/OIDC SSRF + v1.0 `Part` + Raw-JSON Smuggling Guards:** Validates gRPC `hostname:port` interfaces cleanly (including SSRF and `provider.url` parity), audits OAuth2/OIDC scheme URLs for SSRF, scans `Part.url` / base64 `Part.raw` / `Part.filename` / `Part.mediaType`, blocks duplicate JSON keys & snake/camel smuggling (`S4-REJECT-005`), checks `tenant` vs `AgentInterface.tenant`, and enforces monotonic `allowed_payees` binding in `audit_a2a_delegation()` (`arXiv:2612.03456v1`).
+
+## Core `v0.3.0` Foundation: A2A Protocol Specification v1.0 & `A2ABreak` (`arXiv:2609.10871`) Guardrails
 
 `mcp-tool-guard` now protects **both MCP and A2A v1.0** with zero runtime dependencies (Python 3.10+ stdlib only):
 
@@ -106,8 +113,9 @@ mcp-tool-guard a2a-delegation-audit examples/a2a_delegation_escalation.json --js
 ### 2-command reproducible A2A v1.0 rug-pull demo
 
 ```bash
-mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json
-mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json
+export A2A_DEMO_HMAC="example-demo-hmac-key-not-for-prod"
+mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
+mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
 ```
 
 `a2a-verify` immediately exits with code `2`, flagging `A2A-07` (`A2A_RUGPULL_SECURITY_DOWNGRADE`, `A2A_RUGPULL_SKILL_MUTATION`, `A2A_CARD_PIN_DRIFT`), `A2A-03` (`A2A_SKILL_OR_ARTIFACT_POISONING`), and `A2A-04` (`A2A_MISSING_SECURITY_SCHEMES`).

@@ -82,11 +82,30 @@ ALLOWED_JWS_ALGORITHMS: frozenset[str] = frozenset(
         "RS384",
         "RS512",
         "PS256",
+        "PS384",
+        "PS512",
         "EdDSA",
     }
 )
 SYMMETRIC_JWS_ALGORITHMS: frozenset[str] = frozenset({"HS256", "HS384", "HS512"})
 ASYMMETRIC_JWS_ALGORITHMS: frozenset[str] = ALLOWED_JWS_ALGORITHMS - SYMMETRIC_JWS_ALGORITHMS
+
+# Official A2A v1.0 core protocolBinding identifiers (custom bindings must be valid RFC 3986 URIs).
+VALID_CORE_PROTOCOL_BINDINGS: frozenset[str] = frozenset({"JSONRPC", "GRPC", "HTTP+JSON"})
+_PROTOCOL_VERSION_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$")
+
+# Scriptable / active-content MIME types unsafe in untrusted A2A Part artifacts.
+DANGEROUS_PART_MEDIA_TYPES: frozenset[str] = frozenset(
+    {
+        "text/html",
+        "application/xhtml+xml",
+        "image/svg+xml",
+        "application/javascript",
+        "text/javascript",
+        "application/ecmascript",
+        "text/ecmascript",
+    }
+)
 
 # High-value AgentCard fields tracked explicitly for A2A v1.0 pinning and drift classification.
 A2A_PINNED_CRITICAL_FIELDS: frozenset[str] = frozenset(
@@ -96,6 +115,7 @@ A2A_PINNED_CRITICAL_FIELDS: frozenset[str] = frozenset(
         "supportedInterfaces",
         "skills",
         "securitySchemes",
+        "securityRequirements",
         "security",
         "authentication",
         "capabilities",
@@ -579,7 +599,14 @@ def verify_agent_card_pin(
     *,
     hmac_secret: bytes | str | None = None,
     public_key_pem: bytes | str | None = None,
+    public_keys_by_kid: Mapping[str, bytes | str] | None = None,
+    jwks: Mapping[str, Any] | None = None,
+    revoked_kids: frozenset[str] | set[str] | None = None,
+    trusted_jku_origins: Sequence[str] = (),
     allow_unsigned: bool = False,
+    require_crypto_verification: bool = True,
+    allow_symmetric_jws: bool | None = None,
+    strict_v1: bool = False,
     now_epoch: int | None = None,
 ) -> A2ACardVerifyReport:
     """Verify a live AgentCard against a pinned record (`A2A-07` drift) plus full audit."""
@@ -610,11 +637,15 @@ def verify_agent_card_pin(
             k
             in {
                 "securitySchemes",
+                "securityRequirements",
                 "security",
                 "authentication",
                 "supportsAuthenticatedExtendedCard",
             }
             for k in top_keys
+        ) or any(
+            cf == "capabilities.extendedAgentCard" or cf.endswith(".securityRequirements")
+            for cf in changed_fields
         ):
             findings.append(
                 A2AFinding(
@@ -623,8 +654,8 @@ def verify_agent_card_pin(
                     severity="CRITICAL",
                     field="securitySchemes",
                     detail=(
-                        "Pinned AgentCard authentication/securitySchemes mutated: "
-                        f"changed={list(changed_fields)}"
+                        "Pinned AgentCard authentication/securitySchemes/securityRequirements "
+                        f"mutated: changed={list(changed_fields)}"
                     ),
                 )
             )
@@ -673,7 +704,14 @@ def verify_agent_card_pin(
         current_snap,
         hmac_secret=hmac_secret,
         public_key_pem=public_key_pem,
+        public_keys_by_kid=public_keys_by_kid,
+        jwks=jwks,
+        revoked_kids=revoked_kids,
+        trusted_jku_origins=trusted_jku_origins,
         allow_unsigned=allow_unsigned,
+        require_crypto_verification=require_crypto_verification,
+        allow_symmetric_jws=allow_symmetric_jws,
+        strict_v1=strict_v1,
         now_epoch=now_epoch,
     )
     findings.extend(card_audit.findings)
@@ -783,34 +821,104 @@ def sign_agent_card_hs256(
     return out
 
 
+def _load_public_key_from_jwk_optional(jwk_obj: Mapping[str, Any]) -> tuple[Any | None, str]:
+    """Convert an RFC 7517 JWK object (OKP/EC/RSA) to a ``cryptography`` public key if installed."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
+    except ImportError:
+        return None, "UNVERIFIED_OPTIONAL_CRYPTO_UNAVAILABLE"
+
+    kty = str(jwk_obj.get("kty", "")).strip()
+    use = str(jwk_obj.get("use", "")).strip()
+    if use and use != "sig":
+        return False, f"INVALID_JWK_USE_{use.upper()}"
+
+    try:
+        if kty == "OKP":
+            crv = str(jwk_obj.get("crv", "")).strip()
+            x_raw = _b64url_decode(str(jwk_obj.get("x", "")))
+            if crv == "Ed25519":
+                return ed25519.Ed25519PublicKey.from_public_bytes(x_raw), "OK"
+            if crv == "Ed448":
+                return ed448.Ed448PublicKey.from_public_bytes(x_raw), "OK"
+            return False, f"UNSUPPORTED_OKP_CURVE_{crv}"
+
+        if kty == "EC":
+            crv = str(jwk_obj.get("crv", "")).strip()
+            curve_map = {
+                "P-256": ec.SECP256R1(),
+                "P-384": ec.SECP384R1(),
+                "P-521": ec.SECP521R1(),
+            }
+            if crv not in curve_map:
+                return False, f"UNSUPPORTED_EC_CURVE_{crv}"
+            x_int = int.from_bytes(_b64url_decode(str(jwk_obj.get("x", ""))), "big")
+            y_int = int.from_bytes(_b64url_decode(str(jwk_obj.get("y", ""))), "big")
+            return ec.EllipticCurvePublicNumbers(x_int, y_int, curve_map[crv]).public_key(), "OK"
+
+        if kty == "RSA":
+            n_int = int.from_bytes(_b64url_decode(str(jwk_obj.get("n", ""))), "big")
+            e_int = int.from_bytes(_b64url_decode(str(jwk_obj.get("e", ""))), "big")
+            return rsa.RSAPublicNumbers(e_int, n_int).public_key(), "OK"
+
+        return False, f"UNSUPPORTED_JWK_KTY_{kty}"
+    except Exception as exc:
+        return False, f"INVALID_JWK_MATERIAL: {exc}"
+
+
 def _verify_asymmetric_optional(
     alg: str,
     signing_input: bytes,
     signature_bytes: bytes,
-    public_key_pem: bytes | str,
+    public_key_pem: bytes | str | None = None,
+    *,
+    jwk_obj: Mapping[str, Any] | None = None,
 ) -> tuple[bool | None, str]:
-    """Verify EdDSA/ES256/ES384/ES512/RS256/PS256 using ``cryptography`` if installed.
+    """Verify EdDSA/ES*/RS*/PS* using ``cryptography`` if installed (PEM or RFC 7517 JWK).
 
-    Returns ``(True, "VERIFIED_ASYMMETRIC")``, ``(False, "INVALID_SIGNATURE")``,
-    or ``(None, "OPTIONAL_CRYPTOGRAPHY_UNAVAILABLE")``.
+    Returns ``(True, "VERIFIED_*")``, ``(False, "INVALID_SIGNATURE"|...)``,
+    or ``(None, "UNVERIFIED_OPTIONAL_CRYPTO_UNAVAILABLE")``.
     """
     try:
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa, utils
+        from cryptography.hazmat.primitives.asymmetric import (
+            ec,
+            ed448,
+            ed25519,
+            padding,
+            rsa,
+            utils,
+        )
     except ImportError:
         return None, "UNVERIFIED_OPTIONAL_CRYPTO_UNAVAILABLE"
 
-    pem_bytes = (
-        public_key_pem.encode("utf-8") if isinstance(public_key_pem, str) else bytes(public_key_pem)
-    )
-    try:
-        pub = serialization.load_pem_public_key(pem_bytes)
-    except Exception as exc:
-        return False, f"INVALID_PUBLIC_KEY_PEM: {exc}"
+    pub: Any
+    if jwk_obj is not None:
+        jwk_alg = str(jwk_obj.get("alg", "")).strip()
+        if jwk_alg and jwk_alg != alg:
+            return False, f"JWK_ALG_MISMATCH_{jwk_alg}_VS_{alg}"
+        loaded, status = _load_public_key_from_jwk_optional(jwk_obj)
+        if loaded is None:
+            return None, status
+        if loaded is False:
+            return False, status
+        pub = loaded
+    else:
+        if public_key_pem is None:
+            return False, "MISSING_PUBLIC_KEY"
+        pem_bytes = (
+            public_key_pem.encode("utf-8")
+            if isinstance(public_key_pem, str)
+            else bytes(public_key_pem)
+        )
+        try:
+            pub = serialization.load_pem_public_key(pem_bytes)
+        except Exception as exc:
+            return False, f"INVALID_PUBLIC_KEY_PEM: {exc}"
 
     try:
-        if alg == "EdDSA" and isinstance(pub, ed25519.Ed25519PublicKey):
+        if alg == "EdDSA" and isinstance(pub, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
             pub.verify(signature_bytes, signing_input)
             return True, "VERIFIED_EDDSA"
 
@@ -828,19 +936,23 @@ def _verify_asymmetric_optional(
             pub.verify(der_sig, signing_input, ec.ECDSA(hash_alg))
             return True, f"VERIFIED_{alg}"
 
-        if alg in {"RS256", "RS384", "RS512", "PS256"} and isinstance(pub, rsa.RSAPublicKey):
+        if alg in {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"} and isinstance(
+            pub, rsa.RSAPublicKey
+        ):
             hash_alg = {
                 "RS256": hashes.SHA256(),
                 "RS384": hashes.SHA384(),
                 "RS512": hashes.SHA512(),
                 "PS256": hashes.SHA256(),
+                "PS384": hashes.SHA384(),
+                "PS512": hashes.SHA512(),
             }[alg]
             pad = (
                 padding.PSS(
                     mgf=padding.MGF1(hash_alg),
                     salt_length=padding.PSS.DIGEST_LENGTH,
                 )
-                if alg == "PS256"
+                if alg.startswith("PS")
                 else padding.PKCS1v15()
             )
             pub.verify(signature_bytes, signing_input, pad, hash_alg)
@@ -851,6 +963,40 @@ def _verify_asymmetric_optional(
         return False, "INVALID_SIGNATURE"
     except Exception as exc:
         return False, f"ASYMMETRIC_VERIFY_ERROR: {exc}"
+
+
+def _select_jwk_by_kid(jwks: Mapping[str, Any] | None, kid: str) -> Mapping[str, Any] | None:
+    """Resolve a JWK entry from an RFC 7517 JWKS object by ``kid`` (or single-key fallback)."""
+    if not isinstance(jwks, Mapping):
+        return None
+    keys = jwks.get("keys")
+    if not isinstance(keys, list) or not keys:
+        return None
+    if kid:
+        for item in keys:
+            if isinstance(item, Mapping) and str(item.get("kid", "")).strip() == kid:
+                return item
+        return None
+    if len(keys) == 1 and isinstance(keys[0], Mapping):
+        return keys[0]
+    return None
+
+
+def _is_trusted_jku(jku_url: str, trusted_origins: Sequence[str]) -> bool:
+    if not trusted_origins or not isinstance(jku_url, str):
+        return False
+    raw = jku_url.strip()
+    if check_url_ssrf_and_tls(raw, field_name="jku"):
+        return False
+    parsed = urlparse(raw)
+    origin = f"{parsed.scheme.lower()}://{(parsed.hostname or '').lower()}"
+    if parsed.port and parsed.port != 443:
+        origin = f"{origin}:{parsed.port}"
+    for allowed in trusted_origins:
+        a = allowed.strip().rstrip("/").lower()
+        if a and (raw.lower().startswith(a + "/") or origin == a):
+            return True
+    return False
 
 
 def _parse_jws_entry(
@@ -938,11 +1084,26 @@ def verify_agent_card_signatures(
     *,
     hmac_secret: bytes | str | None = None,
     public_key_pem: bytes | str | None = None,
+    public_keys_by_kid: Mapping[str, bytes | str] | None = None,
+    jwks: Mapping[str, Any] | None = None,
+    revoked_kids: frozenset[str] | set[str] | None = None,
+    trusted_jku_origins: Sequence[str] = (),
     allow_unsigned: bool = False,
+    require_crypto_verification: bool = True,
+    allow_symmetric_jws: bool | None = None,
     now_epoch: int | None = None,
 ) -> tuple[tuple[JWSSignatureCheck, ...], tuple[A2AFinding, ...]]:
-    """Verify RFC 7515 JWS ``signatures`` on an A2A v1.0 AgentCard."""
+    """Verify RFC 7515 JWS ``signatures`` on an A2A v1.0 AgentCard.
+
+    Fail-closed by default (``require_crypto_verification=True``): if no signature
+    entry achieves cryptographic verification (missing key, unknown ``kid``, or
+    absent optional ``cryptography``), emits ``HIGH: A2A_JWS_UNVERIFIED_SIGNATURE``.
+    Pass ``require_crypto_verification=False`` explicitly for structural-only dry runs.
+    """
     now = int(time.time()) if now_epoch is None else int(now_epoch)
+    symmetric_allowed = (
+        (hmac_secret is not None) if allow_symmetric_jws is None else bool(allow_symmetric_jws)
+    )
     raw_sigs = card.get("signatures")
     if raw_sigs is None or (isinstance(raw_sigs, list) and len(raw_sigs) == 0):
         if allow_unsigned:
@@ -1060,29 +1221,98 @@ def verify_agent_card_signatures(
             continue
 
         alg = str(header_obj.get("alg", "")).strip()
-        kid = str(
-            header_obj.get("kid") or (unprotected.get("kid") if unprotected else "") or ""
-        ).strip()
+        protected_kid = str(header_obj.get("kid") or "").strip()
+        kid = protected_kid or str((unprotected.get("kid") if unprotected else "") or "").strip()
+
+        # CARD-SIGN-003 (A2A v1.0 §8.4.2): protected header MUST carry 'kid' for key selection
+        if not protected_kid:
+            entry_findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_JWS_MISSING_KID",
+                    severity="MEDIUM",
+                    field=f"{field_ref}.protected.kid",
+                    detail=(
+                        "JWS protected header missing required 'kid' key identifier "
+                        "(A2A v1.0 §8.4.2 / CARD-SIGN-003)."
+                    ),
+                )
+            )
+
+        # CARD-SIGN-004: key revocation check
+        if kid and revoked_kids and kid in revoked_kids:
+            entry_findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_JWS_REVOKED_KEY",
+                    severity="CRITICAL",
+                    field=f"{field_ref}.protected.kid",
+                    detail=f"JWS signing key {kid!r} has been revoked.",
+                )
+            )
+
+        # RFC 7797 b64=false unencoded payload & RFC 7515 unknown crit header rejection
+        if header_obj.get("b64") is False:
+            entry_findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_JWS_UNENCODED_PAYLOAD_UNSUPPORTED",
+                    severity="CRITICAL",
+                    field=f"{field_ref}.protected.b64",
+                    detail=(
+                        "RFC 7797 unencoded detached payload ('b64': false) is unsupported "
+                        "under A2A v1.0 JWS verification policy."
+                    ),
+                )
+            )
+        crit_val = header_obj.get("crit")
+        if crit_val is not None:
+            entry_findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_JWS_UNSUPPORTED_CRIT_HEADER",
+                    severity="HIGH",
+                    field=f"{field_ref}.protected.crit",
+                    detail=(
+                        f"JWS protected header declares unsupported critical extensions "
+                        f"crit={crit_val!r} (RFC 7515 §4.1.11 requires rejection)."
+                    ),
+                )
+            )
 
         # Check remote key injection headers in BOTH protected and unprotected headers
         for hdr_name, hdr_map in (
             ("protected", header_obj),
             ("header", unprotected or {}),
         ):
-            for dangerous_key in ("jku", "x5u"):
-                if dangerous_key in hdr_map:
+            if "jku" in hdr_map:
+                jku_val = str(hdr_map.get("jku") or "")
+                if not _is_trusted_jku(jku_val, trusted_jku_origins):
                     entry_findings.append(
                         A2AFinding(
                             vector="A2A-01",
                             code="A2A_JWS_REMOTE_KEY_HEADER",
                             severity="CRITICAL",
-                            field=f"{field_ref}.{hdr_name}.{dangerous_key}",
+                            field=f"{field_ref}.{hdr_name}.jku",
                             detail=(
-                                f"Disallowed remote key reference '{dangerous_key}' in JWS "
+                                "Disallowed or untrusted remote key reference 'jku' in JWS "
                                 "header enables SSRF and untrusted key substitution."
                             ),
                         )
                     )
+            if "x5u" in hdr_map:
+                entry_findings.append(
+                    A2AFinding(
+                        vector="A2A-01",
+                        code="A2A_JWS_REMOTE_KEY_HEADER",
+                        severity="CRITICAL",
+                        field=f"{field_ref}.{hdr_name}.x5u",
+                        detail=(
+                            "Disallowed remote key reference 'x5u' in JWS "
+                            "header enables SSRF and untrusted key substitution."
+                        ),
+                    )
+                )
             if "jwk" in hdr_map:
                 entry_findings.append(
                     A2AFinding(
@@ -1097,7 +1327,7 @@ def verify_agent_card_signatures(
                     )
                 )
 
-        # Check alg: none downgrade and weak/disallowed algorithms
+        # Check alg: none downgrade, weak/disallowed algorithms, and symmetric public-card policy
         if not alg or alg.lower() == "none":
             entry_findings.append(
                 A2AFinding(
@@ -1119,6 +1349,19 @@ def verify_agent_card_signatures(
                     severity="HIGH",
                     field=f"{field_ref}.protected.alg",
                     detail=f"JWS algorithm {alg!r} is weak or disallowed by A2A v1.0 policy.",
+                )
+            )
+        elif alg in SYMMETRIC_JWS_ALGORITHMS and not symmetric_allowed:
+            entry_findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_JWS_SYMMETRIC_ALG_DISALLOWED",
+                    severity="HIGH",
+                    field=f"{field_ref}.protected.alg",
+                    detail=(
+                        f"Symmetric JWS algorithm {alg!r} is disallowed on public AgentCards "
+                        "unless an HMAC secret or allow_symmetric_jws=True is configured."
+                    ),
                 )
             )
 
@@ -1190,7 +1433,7 @@ def verify_agent_card_signatures(
                     )
                 )
 
-        # Check exp / nbf timestamps in protected header (or card top-level)
+        # Check exp / nbf timestamps in protected header
         exp_val = header_obj.get("exp")
         if exp_val is not None:
             if isinstance(exp_val, bool) or not isinstance(exp_val, int):
@@ -1276,9 +1519,22 @@ def verify_agent_card_signatures(
                 else:
                     status = "STRUCTURALLY_VALID_NO_HMAC_KEY"
             elif alg in ASYMMETRIC_JWS_ALGORITHMS:
-                if public_key_pem is not None:
+                selected_pem: bytes | str | None = None
+                selected_jwk: Mapping[str, Any] | None = None
+                if public_keys_by_kid is not None and kid in public_keys_by_kid:
+                    selected_pem = public_keys_by_kid[kid]
+                elif jwks is not None:
+                    selected_jwk = _select_jwk_by_kid(jwks, kid)
+                if selected_pem is None and selected_jwk is None and public_key_pem is not None:
+                    selected_pem = public_key_pem
+
+                if selected_pem is not None or selected_jwk is not None:
                     asym_ok, asym_status = _verify_asymmetric_optional(
-                        alg, signing_input, sig_bytes, public_key_pem
+                        alg,
+                        signing_input,
+                        sig_bytes,
+                        selected_pem,
+                        jwk_obj=selected_jwk,
                     )
                     if asym_ok is True:
                         crypto_verified = True
@@ -1296,6 +1552,8 @@ def verify_agent_card_signatures(
                         )
                     else:
                         status = asym_status
+                elif jwks is not None or public_keys_by_kid is not None:
+                    status = "UNKNOWN_KID_IN_KEYSET"
                 else:
                     status = "STRUCTURALLY_VALID_NO_PUBLIC_KEY"
 
@@ -1311,6 +1569,28 @@ def verify_agent_card_signatures(
             )
         )
         all_findings.extend(entry_findings)
+
+    # G-03: Fail closed by default if NO signature entry achieved cryptographic verification.
+    if (
+        require_crypto_verification
+        and checks
+        and not any(c.cryptographically_verified for c in checks)
+        and not all_findings
+    ):
+        statuses = ", ".join(sorted({c.status for c in checks}))
+        all_findings.append(
+            A2AFinding(
+                vector="A2A-01",
+                code="A2A_JWS_UNVERIFIED_SIGNATURE",
+                severity="HIGH",
+                field="signatures",
+                detail=(
+                    "No AgentCard JWS signature was cryptographically verified "
+                    f"(statuses={statuses}); supply a verification key/JWKS or explicitly "
+                    "opt into structural-only checks with require_crypto_verification=False."
+                ),
+            )
+        )
 
     return tuple(checks), tuple(all_findings)
 
@@ -1414,8 +1694,57 @@ def _is_ssrf_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return False
 
 
-def check_url_ssrf_and_tls(url: str, *, field_name: str) -> list[A2AFinding]:
-    """Validate an A2A endpoint or webhook URL for HTTPS transport & SSRF safety (`A2A-02`)."""
+def _parse_grpc_authority(raw: str) -> tuple[str | None, int | None, str | None]:
+    """Parse an A2A v1.0 gRPC ``hostname:port`` authority (`a2a.proto:346-347`).
+
+    Returns ``(host, port, error_code)`` where ``error_code`` is None on success.
+    """
+    if "@" in raw:
+        return None, None, "A2A_URL_EMBEDDED_CREDENTIALS"
+    if "/" in raw or "?" in raw or "#" in raw:
+        return None, None, "A2A_INVALID_GRPC_AUTHORITY"
+    if raw.startswith("["):
+        end_bracket = raw.find("]")
+        if end_bracket <= 1:
+            return None, None, "A2A_URL_MISSING_HOST"
+        host = raw[1:end_bracket].strip().lower()
+        rest = raw[end_bracket + 1 :]
+        if not rest.startswith(":"):
+            return host, None, "A2A_GRPC_MISSING_PORT"
+        port_str = rest[1:]
+    else:
+        if ":" not in raw:
+            return raw.strip().lower() or None, None, "A2A_GRPC_MISSING_PORT"
+        host_part, port_str = raw.rsplit(":", 1)
+        host = host_part.strip().lower()
+    if not host:
+        return None, None, "A2A_URL_MISSING_HOST"
+    if not port_str.isdigit():
+        return host, None, "A2A_INVALID_GRPC_PORT"
+    port = int(port_str)
+    if not (1 <= port <= 65535):
+        return host, None, "A2A_INVALID_GRPC_PORT"
+    return host, port, None
+
+
+def _extract_endpoint_host(raw: str, protocol_binding: str = "") -> str:
+    """Extract normalized hostname from an HTTPS URL or gRPC ``hostname:port`` authority."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if protocol_binding.strip().upper() == "GRPC" and "://" not in cleaned:
+        host, _port, _err = _parse_grpc_authority(cleaned)
+        return (host or "").strip().lower()
+    return (urlparse(cleaned).hostname or "").strip().lower()
+
+
+def check_url_ssrf_and_tls(
+    url: str,
+    *,
+    field_name: str,
+    protocol_binding: str = "",
+) -> list[A2AFinding]:
+    """Validate an A2A endpoint, gRPC authority, or webhook URL for TLS & SSRF (`A2A-02`)."""
     findings: list[A2AFinding] = []
     raw = url.strip()
     if not raw:
@@ -1441,54 +1770,95 @@ def check_url_ssrf_and_tls(url: str, *, field_name: str) -> list[A2AFinding]:
             )
         )
 
-    parsed = urlparse(raw)
-    scheme = (parsed.scheme or "").lower()
-    if scheme == "http":
-        findings.append(
-            A2AFinding(
-                vector="A2A-02",
-                code="A2A_INSECURE_HTTP_URL",
-                severity="HIGH",
-                field=field_name,
-                detail=f"Cleartext 'http://' URL disallowed for A2A endpoint/webhook: {raw!r}",
+    is_bare_grpc = protocol_binding.strip().upper() == "GRPC" and "://" not in raw
+    host = ""
+    if is_bare_grpc:
+        parsed_host, grpc_port, grpc_err = _parse_grpc_authority(raw)
+        if grpc_err == "A2A_URL_EMBEDDED_CREDENTIALS":
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_URL_EMBEDDED_CREDENTIALS",
+                    severity="HIGH",
+                    field=field_name,
+                    detail="gRPC authority embeds userinfo credentials.",
+                )
             )
-        )
-    elif scheme != "https":
-        findings.append(
-            A2AFinding(
-                vector="A2A-02",
-                code="A2A_UNSUPPORTED_URL_SCHEME",
-                severity="CRITICAL",
-                field=field_name,
-                detail=f"Dangerous/non-HTTPS URL scheme {scheme!r} in {raw!r}",
+            return findings
+        if grpc_err is not None:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code=grpc_err,
+                    severity="HIGH",
+                    field=field_name,
+                    detail=(
+                        f"Invalid A2A v1.0 gRPC authority {raw!r}; expected 'hostname:port' "
+                        "(e.g. 'grpc.example.com:443')."
+                    ),
+                )
             )
-        )
+        if grpc_port == 80:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_INSECURE_GRPC_PORT",
+                    severity="HIGH",
+                    field=field_name,
+                    detail=f"gRPC endpoint uses plaintext port 80: {raw!r}",
+                )
+            )
+        host = (parsed_host or "").strip().lower()
+    else:
+        parsed = urlparse(raw)
+        scheme = (parsed.scheme or "").lower()
+        if scheme == "http":
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_INSECURE_HTTP_URL",
+                    severity="HIGH",
+                    field=field_name,
+                    detail=f"Cleartext 'http://' URL disallowed for A2A endpoint/webhook: {raw!r}",
+                )
+            )
+        elif scheme != "https":
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_UNSUPPORTED_URL_SCHEME",
+                    severity="CRITICAL",
+                    field=field_name,
+                    detail=f"Dangerous/non-HTTPS URL scheme {scheme!r} in {raw!r}",
+                )
+            )
 
-    if parsed.username or parsed.password:
-        findings.append(
-            A2AFinding(
-                vector="A2A-02",
-                code="A2A_URL_EMBEDDED_CREDENTIALS",
-                severity="HIGH",
-                field=field_name,
-                detail=(
-                    "URL embeds userinfo credentials "
-                    "(credential leak / authority confusion risk)."
-                ),
+        if parsed.username or parsed.password:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_URL_EMBEDDED_CREDENTIALS",
+                    severity="HIGH",
+                    field=field_name,
+                    detail=(
+                        "URL embeds userinfo credentials "
+                        "(credential leak / authority confusion risk)."
+                    ),
+                )
             )
-        )
+        host = (parsed.hostname or "").strip().lower()
 
-    host = (parsed.hostname or "").strip().lower()
     if not host:
-        findings.append(
-            A2AFinding(
-                vector="A2A-02",
-                code="A2A_URL_MISSING_HOST",
-                severity="HIGH",
-                field=field_name,
-                detail=f"URL has no valid hostname: {raw!r}",
+        if not any(f.code == "A2A_URL_MISSING_HOST" for f in findings):
+            findings.append(
+                A2AFinding(
+                    vector="A2A-02",
+                    code="A2A_URL_MISSING_HOST",
+                    severity="HIGH",
+                    field=field_name,
+                    detail=f"URL has no valid hostname: {raw!r}",
+                )
             )
-        )
         return findings
 
     clean_host = host.rstrip(".")
@@ -1547,40 +1917,114 @@ def _extract_primary_agent_url(card: Mapping[str, Any]) -> str:
     return ""
 
 
+def _extract_primary_agent_endpoint(card: Mapping[str, Any]) -> tuple[str, str]:
+    """Return ``(url, protocol_binding)`` for the primary advertised interface."""
+    direct = card.get("url")
+    if isinstance(direct, str) and direct.strip():
+        binding = str(card.get("preferredTransport", "")).strip()
+        return direct.strip(), binding
+    for list_key in ("supportedInterfaces", "additionalInterfaces"):
+        ifaces = card.get(list_key)
+        if isinstance(ifaces, list):
+            for item in ifaces:
+                if isinstance(item, Mapping):
+                    u = item.get("url")
+                    if isinstance(u, str) and u.strip():
+                        binding = str(
+                            item.get("protocolBinding") or item.get("transport") or ""
+                        ).strip()
+                        return u.strip(), binding
+    return "", ""
+
+
 # ─── 5. A2ABreak AgentCard Static & Structural Scanner (`A2A-01`..`A2A-04`) ───
 
 
-def _collect_card_urls(card: Mapping[str, Any]) -> list[tuple[str, str]]:
-    urls: list[tuple[str, str]] = []
+def _collect_oauth_oidc_urls(
+    scheme_name: str,
+    spec: Mapping[str, Any],
+) -> list[tuple[str, str, str]]:
+    """Collect outbound OAuth2/OIDC URLs from both v1.0 Proto3 oneof & v0.3 securitySchemes."""
+    out: list[tuple[str, str, str]] = []
+    prefix = f"securitySchemes.{scheme_name}"
+
+    # v1.0 openIdConnectSecurityScheme / v0.3 openIdConnectUrl
+    oidc_v1 = spec.get("openIdConnectSecurityScheme")
+    if isinstance(oidc_v1, Mapping):
+        u = oidc_v1.get("openIdConnectUrl")
+        if isinstance(u, str) and u.strip():
+            out.append((f"{prefix}.openIdConnectSecurityScheme.openIdConnectUrl", u, ""))
+    if isinstance(spec.get("openIdConnectUrl"), str) and spec["openIdConnectUrl"].strip():
+        out.append((f"{prefix}.openIdConnectUrl", spec["openIdConnectUrl"], ""))
+
+    # v1.0 oauth2SecurityScheme / v0.3 flat oauth2
+    oauth_containers: list[tuple[str, Mapping[str, Any]]] = []
+    if isinstance(spec.get("oauth2SecurityScheme"), Mapping):
+        oauth_containers.append(
+            (f"{prefix}.oauth2SecurityScheme", spec["oauth2SecurityScheme"])
+        )
+    if isinstance(spec.get("flows"), Mapping) or isinstance(spec.get("oauth2MetadataUrl"), str):
+        oauth_containers.append((prefix, spec))
+
+    flow_url_keys = ("authorizationUrl", "tokenUrl", "refreshUrl", "deviceAuthorizationUrl")
+    for base_path, container in oauth_containers:
+        meta_url = container.get("oauth2MetadataUrl")
+        if isinstance(meta_url, str) and meta_url.strip():
+            out.append((f"{base_path}.oauth2MetadataUrl", meta_url, ""))
+        flows = container.get("flows")
+        if isinstance(flows, Mapping):
+            for flow_name, flow_cfg in flows.items():
+                if not isinstance(flow_cfg, Mapping):
+                    continue
+                for ukey in flow_url_keys:
+                    uval = flow_cfg.get(ukey)
+                    if isinstance(uval, str) and uval.strip():
+                        out.append((f"{base_path}.flows.{flow_name}.{ukey}", uval, ""))
+    return out
+
+
+def _collect_card_endpoints(card: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """Collect ``(field_name, url, protocol_binding)`` across all AgentCard URL surfaces."""
+    urls: list[tuple[str, str, str]] = []
     primary = card.get("url")
     if isinstance(primary, str):
-        urls.append(("url", primary))
+        urls.append(("url", primary, str(card.get("preferredTransport", "")).strip()))
     for key in ("documentationUrl", "iconUrl"):
         val = card.get(key)
         if isinstance(val, str) and val.strip():
-            urls.append((key, val))
+            urls.append((key, val, ""))
 
     provider = card.get("provider")
     if isinstance(provider, Mapping) and isinstance(provider.get("url"), str):
-        urls.append(("provider.url", provider["url"]))
+        urls.append(("provider.url", provider["url"], ""))
 
     for list_key in ("supportedInterfaces", "additionalInterfaces"):
         ifaces = card.get(list_key)
         if isinstance(ifaces, list):
             for idx, item in enumerate(ifaces):
                 if isinstance(item, Mapping) and isinstance(item.get("url"), str):
-                    urls.append((f"{list_key}[{idx}].url", item["url"]))
+                    binding = str(
+                        item.get("protocolBinding") or item.get("transport") or ""
+                    ).strip()
+                    urls.append((f"{list_key}[{idx}].url", item["url"], binding))
+
+    # G-08: Outbound OAuth2 & OIDC URLs inside securitySchemes (v1.0 & v0.3)
+    schemes = card.get("securitySchemes")
+    if isinstance(schemes, Mapping):
+        for s_name, s_spec in schemes.items():
+            if isinstance(s_spec, Mapping):
+                urls.extend(_collect_oauth_oidc_urls(str(s_name), s_spec))
 
     # Push notification webhook targets (card-level or embedded config)
     for pn_key in ("pushNotification", "pushNotificationConfig", "pushNotificationsConfig"):
         pn = card.get(pn_key)
         if isinstance(pn, str) and pn.strip():
-            urls.append((pn_key, pn))
+            urls.append((pn_key, pn, ""))
         elif isinstance(pn, Mapping):
             for sub_key in ("url", "webhookUrl", "callbackUrl", "endpoint"):
                 sub_val = pn.get(sub_key)
                 if isinstance(sub_val, str) and sub_val.strip():
-                    urls.append((f"{pn_key}.{sub_key}", sub_val))
+                    urls.append((f"{pn_key}.{sub_key}", sub_val, ""))
 
     caps = card.get("capabilities")
     if isinstance(caps, Mapping):
@@ -1588,9 +2032,15 @@ def _collect_card_urls(card: Mapping[str, Any]) -> list[tuple[str, str]]:
         if isinstance(pn_cap, Mapping):
             for sub_key in ("url", "webhookUrl", "callbackUrl"):
                 if isinstance(pn_cap.get(sub_key), str):
-                    urls.append((f"capabilities.pushNotificationConfig.{sub_key}", pn_cap[sub_key]))
+                    urls.append(
+                        (f"capabilities.pushNotificationConfig.{sub_key}", pn_cap[sub_key], "")
+                    )
 
     return urls
+
+
+def _collect_card_urls(card: Mapping[str, Any]) -> list[tuple[str, str]]:
+    return [(f, u) for f, u, _b in _collect_card_endpoints(card)]
 
 
 def _collect_text_surfaces(value: Any, prefix: str) -> list[tuple[str, str]]:
@@ -1599,16 +2049,174 @@ def _collect_text_surfaces(value: Any, prefix: str) -> list[tuple[str, str]]:
     if isinstance(value, str):
         out.append((prefix, value))
     elif isinstance(value, Mapping):
+        is_top_signatures_entry = prefix == "signatures" or prefix.startswith("signatures[")
         for k, v in value.items():
             key_str = str(k)
-            # Skip base64 signature blobs to avoid false positives on opaque tokens
-            if prefix == "signatures" or key_str in {"signature", "protected"}:
+            # G-10: Skip base64 JWS blobs ONLY inside top-level AgentCard.signatures[*].
+            if is_top_signatures_entry and key_str in {"signature", "protected"}:
                 continue
             out.extend(_collect_text_surfaces(v, f"{prefix}.{key_str}" if prefix else key_str))
     elif isinstance(value, list):
         for idx, item in enumerate(value):
             out.extend(_collect_text_surfaces(item, f"{prefix}[{idx}]"))
     return out
+
+
+_EXECUTABLE_MAGIC_PREFIXES: tuple[tuple[bytes, str], ...] = (
+    (b"\x7fELF", "ELF binary"),
+    (b"MZ", "PE/MZ executable"),
+    (b"\xfe\xed\xfa\xce", "Mach-O binary"),
+    (b"\xfe\xed\xfa\xcf", "Mach-O 64-bit binary"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O 64-bit LE binary"),
+    (b"#!", "shell script shebang"),
+)
+
+
+def audit_a2a_parts(
+    parts: Sequence[Any],
+    *,
+    field_prefix: str = "parts",
+    allowed_media_types: Sequence[str] | None = None,
+) -> list[A2AFinding]:
+    """Audit A2A v1.0 unified ``Part`` objects (`url` SSRF, `raw` smuggling, `filename`, MIME)."""
+    findings: list[A2AFinding] = []
+    allowed_set = (
+        {m.strip().lower() for m in allowed_media_types if m and m.strip()}
+        if allowed_media_types is not None
+        else None
+    )
+
+    for idx, part in enumerate(parts):
+        if not isinstance(part, Mapping):
+            continue
+        p_ref = f"{field_prefix}[{idx}]"
+
+        # 1. Part.url (and legacy v0.3 file.uri) SSRF / HTTPS validation
+        part_url = part.get("url")
+        if isinstance(part_url, str) and part_url.strip():
+            findings.extend(check_url_ssrf_and_tls(part_url, field_name=f"{p_ref}.url"))
+        legacy_file = part.get("file")
+        if isinstance(legacy_file, Mapping) and isinstance(legacy_file.get("uri"), str):
+            findings.extend(
+                check_url_ssrf_and_tls(legacy_file["uri"], field_name=f"{p_ref}.file.uri")
+            )
+
+        # 2. Part.filename path traversal / null-byte guard
+        filename = part.get("filename")
+        if filename is None and isinstance(legacy_file, Mapping):
+            filename = legacy_file.get("name")
+        if isinstance(filename, str) and filename:
+            if (
+                "\x00" in filename
+                or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in filename)
+                or ".." in filename.replace("\\", "/").split("/")
+                or filename.startswith(("/", "\\"))
+                or re.match(r"^[A-Za-z]:", filename)
+            ):
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-03",
+                        code="A2A_PART_FILENAME_TRAVERSAL",
+                        severity="HIGH",
+                        field=f"{p_ref}.filename",
+                        detail=(
+                            f"Unsafe Part filename {filename!r} contains path traversal, "
+                            "absolute path prefix, or control/null characters."
+                        ),
+                    )
+                )
+
+        # 3. Part.mediaType / media_type XSS & MIME allowlist check
+        media_raw = part.get("mediaType") or part.get("media_type")
+        if media_raw is None and isinstance(legacy_file, Mapping):
+            media_raw = legacy_file.get("mimeType")
+        if isinstance(media_raw, str) and media_raw.strip():
+            base_mime = media_raw.split(";", 1)[0].strip().lower()
+            if base_mime in DANGEROUS_PART_MEDIA_TYPES:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-03",
+                        code="A2A_PART_DANGEROUS_MEDIA_TYPE",
+                        severity="HIGH",
+                        field=f"{p_ref}.mediaType",
+                        detail=(
+                            f"Active/scriptable Part mediaType {base_mime!r} carries XSS / "
+                            "browser script execution risk."
+                        ),
+                    )
+                )
+            elif allowed_set is not None and base_mime not in allowed_set:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-03",
+                        code="A2A_PART_DISALLOWED_MEDIA_TYPE",
+                        severity="MEDIUM",
+                        field=f"{p_ref}.mediaType",
+                        detail=(
+                            f"Part mediaType {base_mime!r} is not in allowed_media_types "
+                            f"{sorted(allowed_set)}."
+                        ),
+                    )
+                )
+
+        # 4. Part.raw (base64 bytes) decode -> executable magic-byte + 5-layer injection scan
+        raw_b64 = part.get("raw")
+        if raw_b64 is None and isinstance(legacy_file, Mapping):
+            raw_b64 = legacy_file.get("bytes")
+        if isinstance(raw_b64, str) and raw_b64.strip():
+            decoded_bytes: bytes | None = None
+            try:
+                decoded_bytes = base64.b64decode(raw_b64.strip(), validate=True)
+            except Exception:
+                try:
+                    decoded_bytes = _b64url_decode(raw_b64.strip())
+                except Exception:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-03",
+                            code="A2A_PART_INVALID_RAW_BASE64",
+                            severity="MEDIUM",
+                            field=f"{p_ref}.raw",
+                            detail="Part 'raw' field is not valid base64/base64url bytes.",
+                        )
+                    )
+            if decoded_bytes is not None:
+                for magic, desc in _EXECUTABLE_MAGIC_PREFIXES:
+                    if decoded_bytes.startswith(magic):
+                        findings.append(
+                            A2AFinding(
+                                vector="A2A-03",
+                                code="A2A_PART_RAW_EXECUTABLE_PAYLOAD",
+                                severity="CRITICAL",
+                                field=f"{p_ref}.raw",
+                                detail=(
+                                    f"Part 'raw' base64 payload begins with {desc} header "
+                                    "(executable/script smuggling)."
+                                ),
+                            )
+                        )
+                        break
+                try:
+                    decoded_text = decoded_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    decoded_text = ""
+                if decoded_text:
+                    inj = scan_text(decoded_text, f"{p_ref}.raw")
+                    if inj.detected:
+                        findings.append(
+                            A2AFinding(
+                                vector="A2A-03",
+                                code="A2A_PART_RAW_POISONING",
+                                severity="CRITICAL",
+                                field=f"{p_ref}.raw",
+                                detail=(
+                                    "Base64-encoded Part.raw contains smuggled prompt-injection "
+                                    f"(layer-{inj.layer} {inj.method}, pattern={inj.pattern!r})."
+                                ),
+                            )
+                        )
+
+    return findings
 
 
 def _scan_a2a_text_poisoning(
@@ -1703,12 +2311,162 @@ def _scan_a2a_text_poisoning(
     return findings
 
 
+def _audit_oauth_flows(
+    scheme_name: str,
+    flows: Mapping[str, Any],
+    base_field: str,
+) -> list[A2AFinding]:
+    """Audit OAuth2 flows (both v1.0 Proto3 oneof & v0.3 OpenAPI maps) for weak/wildcard grants."""
+    findings: list[A2AFinding] = []
+    for flow_name, flow_cfg in flows.items():
+        if not isinstance(flow_cfg, Mapping):
+            continue
+        fname_norm = str(flow_name).strip().lower()
+        if fname_norm in {"implicit", "password"}:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-04",
+                    code="A2A_DEPRECATED_OAUTH_FLOW",
+                    severity="HIGH",
+                    field=f"{base_field}.flows.{flow_name}",
+                    detail=(
+                        f"OAuth2 security scheme '{scheme_name}' uses deprecated flow "
+                        f"{flow_name!r} (deprecated in A2A v1.0 a2a.proto / OAuth 2.1)."
+                    ),
+                )
+            )
+        if fname_norm in {"authorizationcode", "authorization_code"}:
+            pkce_flag = flow_cfg.get("pkceRequired")
+            if pkce_flag is None:
+                pkce_flag = flow_cfg.get("pkce_required")
+            if pkce_flag is not True:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-04",
+                        code="A2A_OAUTH_PKCE_NOT_REQUIRED",
+                        severity="MEDIUM",
+                        field=f"{base_field}.flows.{flow_name}.pkceRequired",
+                        detail=(
+                            f"OAuth2 authorizationCode flow in '{scheme_name}' does not set "
+                            "pkceRequired=true (authorization-code interception risk)."
+                        ),
+                    )
+                )
+        scopes = flow_cfg.get("scopes")
+        if isinstance(scopes, Mapping):
+            for scope_key in scopes:
+                sc_str = str(scope_key).strip()
+                if sc_str.lower() in _WILDCARD_TOKENS or "*" in sc_str:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_WILDCARD_OAUTH_SCOPE",
+                            severity="HIGH",
+                            field=f"{base_field}.flows.{flow_name}.scopes",
+                            detail=(
+                                f"Over-broad wildcard scope {scope_key!r} declared in "
+                                f"security scheme '{scheme_name}'."
+                            ),
+                        )
+                    )
+    return findings
+
+
+def _audit_security_requirement_list(
+    reqs: list[Any],
+    *,
+    schemes: Mapping[str, Any] | None,
+    field_prefix: str,
+    is_v1_format: bool,
+) -> list[A2AFinding]:
+    """Audit card-level or skill-level ``securityRequirements`` (v1.0) or ``security`` (v0.3)."""
+    findings: list[A2AFinding] = []
+    for idx, req in enumerate(reqs):
+        if not isinstance(req, Mapping):
+            continue
+        req_field = f"{field_prefix}[{idx}]"
+        if is_v1_format:
+            scheme_map = req.get("schemes")
+            if len(req) == 0 or not isinstance(scheme_map, Mapping) or len(scheme_map) == 0:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-04",
+                        code="A2A_OPTIONAL_ANONYMOUS_SECURITY",
+                        severity="HIGH",
+                        field=req_field,
+                        detail=(
+                            "Empty v1.0 SecurityRequirement (or empty 'schemes' map) permits "
+                            "unauthenticated fallback access."
+                        ),
+                    )
+                )
+                continue
+            pairs = list(scheme_map.items())
+        else:
+            if len(req) == 0:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-04",
+                        code="A2A_OPTIONAL_ANONYMOUS_SECURITY",
+                        severity="HIGH",
+                        field=req_field,
+                        detail=(
+                            "Empty security requirement object '{}' permits unauthenticated "
+                            "fallback access to the agent."
+                        ),
+                    )
+                )
+                continue
+            pairs = list(req.items())
+
+        for req_scheme, raw_scopes in pairs:
+            scheme_ref = str(req_scheme)
+            if isinstance(schemes, Mapping) and scheme_ref not in schemes:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-04",
+                        code="A2A_UNKNOWN_SECURITY_SCHEME_REF",
+                        severity="MEDIUM",
+                        field=f"{req_field}.{scheme_ref}",
+                        detail=(
+                            f"Security requirement references undeclared scheme '{scheme_ref}'."
+                        ),
+                    )
+                )
+            scope_list: list[Any] = []
+            if isinstance(raw_scopes, Mapping) and isinstance(raw_scopes.get("list"), list):
+                scope_list = raw_scopes["list"]
+            elif isinstance(raw_scopes, list):
+                scope_list = raw_scopes
+            for sc in scope_list:
+                sc_str = str(sc).strip()
+                if sc_str.lower() in _WILDCARD_TOKENS or "*" in sc_str:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_WILDCARD_SECURITY_SCOPE",
+                            severity="HIGH",
+                            field=f"{req_field}.{scheme_ref}",
+                            detail=(
+                                f"Over-broad wildcard scope {sc!r} in security requirement."
+                            ),
+                        )
+                    )
+    return findings
+
+
 def _audit_a2a_authentication(card: Mapping[str, Any]) -> list[A2AFinding]:
-    """Audit AgentCard authentication / securitySchemes posture (`A2A-04`)."""
+    """Audit AgentCard authentication / securitySchemes / securityRequirements (`A2A-04`).
+
+    Natively supports A2A v1.0 Proto3 ``oneof`` ``SecurityScheme`` & card/skill-level
+    ``securityRequirements`` as well as legacy v0.3 OpenAPI-style keys.
+    """
     findings: list[A2AFinding] = []
     schemes = card.get("securitySchemes")
     legacy_auth = card.get("authentication")
-    security_reqs = card.get("security")
+    security_reqs_v1 = card.get("securityRequirements")
+    security_reqs_v03 = card.get("security")
+    caps = card.get("capabilities")
 
     has_schemes = isinstance(schemes, Mapping) and len(schemes) > 0
     has_legacy = False
@@ -1741,16 +2499,23 @@ def _audit_a2a_authentication(card: Mapping[str, Any]) -> list[A2AFinding]:
                 ),
             )
         )
-        if card.get("supportsAuthenticatedExtendedCard") is True:
+        # G-05: Support BOTH v1.0 extendedAgentCard and v0.3 supportsAuthenticatedExtendedCard
+        v1_ext = isinstance(caps, Mapping) and caps.get("extendedAgentCard") is True
+        v03_ext = card.get("supportsAuthenticatedExtendedCard") is True
+        if v1_ext or v03_ext:
+            ext_field = (
+                "capabilities.extendedAgentCard"
+                if v1_ext
+                else "supportsAuthenticatedExtendedCard"
+            )
             findings.append(
                 A2AFinding(
                     vector="A2A-04",
                     code="A2A_EXTENDED_CARD_WITHOUT_AUTH",
                     severity="HIGH",
-                    field="supportsAuthenticatedExtendedCard",
+                    field=ext_field,
                     detail=(
-                        "AgentCard sets supportsAuthenticatedExtendedCard=true without "
-                        "defining any securitySchemes."
+                        f"AgentCard sets {ext_field}=true without defining any securitySchemes."
                     ),
                 )
             )
@@ -1783,127 +2548,412 @@ def _audit_a2a_authentication(card: Mapping[str, Any]) -> list[A2AFinding]:
                     )
                 )
 
-    # Inspect individual securitySchemes entries
+    # G-01: Inspect individual securitySchemes entries (BOTH A2A v1.0 Proto3 oneof & v0.3 OpenAPI)
     if isinstance(schemes, Mapping):
         for name, spec in schemes.items():
             if not isinstance(spec, Mapping):
                 continue
-            stype = str(spec.get("type", "")).strip().lower()
-            scheme_name = str(spec.get("scheme", "")).strip().lower()
-            loc = str(spec.get("in", "")).strip().lower()
+            base_field = f"securitySchemes.{name}"
 
-            if stype in {"none", "anonymous", "public"} or scheme_name in {"none", "anonymous"}:
-                findings.append(
-                    A2AFinding(
-                        vector="A2A-04",
-                        code="A2A_ANONYMOUS_SECURITY_SCHEME",
-                        severity="HIGH",
-                        field=f"securitySchemes.{name}",
-                        detail=f"Security scheme '{name}' allows unauthenticated/anonymous access.",
-                    )
-                )
-            if stype == "http" and scheme_name == "basic":
-                findings.append(
-                    A2AFinding(
-                        vector="A2A-04",
-                        code="A2A_WEAK_BASIC_AUTH",
-                        severity="MEDIUM",
-                        field=f"securitySchemes.{name}",
-                        detail=(
-                            f"Security scheme '{name}' uses HTTP Basic credentials instead of "
-                            "short-lived bearer/OAuth2/mTLS tokens."
-                        ),
-                    )
-                )
-            if stype == "apikey" and loc == "query":
-                findings.append(
-                    A2AFinding(
-                        vector="A2A-04",
-                        code="A2A_API_KEY_IN_QUERY",
-                        severity="HIGH",
-                        field=f"securitySchemes.{name}",
-                        detail=(
-                            f"API key scheme '{name}' transmits secrets in URL query parameters "
-                            "(leaks into logs, proxies, and Referer headers)."
-                        ),
-                    )
-                )
-            flows = spec.get("flows")
-            if isinstance(flows, Mapping):
-                for flow_name, flow_cfg in flows.items():
-                    if not isinstance(flow_cfg, Mapping):
-                        continue
-                    scopes = flow_cfg.get("scopes")
-                    if isinstance(scopes, Mapping):
-                        for scope_key in scopes:
-                            if str(scope_key).strip().lower() in _WILDCARD_TOKENS:
-                                findings.append(
-                                    A2AFinding(
-                                        vector="A2A-04",
-                                        code="A2A_WILDCARD_OAUTH_SCOPE",
-                                        severity="HIGH",
-                                        field=f"securitySchemes.{name}.flows.{flow_name}.scopes",
-                                        detail=(
-                                            f"Over-broad wildcard scope {scope_key!r} declared in "
-                                            f"security scheme '{name}'."
-                                        ),
-                                    )
-                                )
+            # --- A2A v1.0 Proto3 oneof variants (`a2a.proto:504-646`) ---
+            v1_apikey = spec.get("apiKeySecurityScheme")
+            v1_http = spec.get("httpAuthSecurityScheme")
+            v1_oauth2 = spec.get("oauth2SecurityScheme")
+            v1_oidc = spec.get("openIdConnectSecurityScheme")
+            v1_mtls = spec.get("mtlsSecurityScheme")
+            is_v1_scheme = any(
+                isinstance(x, Mapping)
+                for x in (v1_apikey, v1_http, v1_oauth2, v1_oidc, v1_mtls)
+            )
 
-    # Inspect card-level security requirements
-    if isinstance(security_reqs, list):
-        for idx, req in enumerate(security_reqs):
-            if isinstance(req, Mapping):
-                if len(req) == 0:
+            if isinstance(v1_apikey, Mapping):
+                loc_v1 = str(v1_apikey.get("location", "")).strip().lower()
+                key_name = str(v1_apikey.get("name", "")).strip()
+                if loc_v1 == "query":
                     findings.append(
                         A2AFinding(
                             vector="A2A-04",
-                            code="A2A_OPTIONAL_ANONYMOUS_SECURITY",
+                            code="A2A_API_KEY_IN_QUERY",
                             severity="HIGH",
-                            field=f"security[{idx}]",
+                            field=f"{base_field}.apiKeySecurityScheme.location",
                             detail=(
-                                "Empty security requirement object '{}' permits unauthenticated "
-                                "fallback access to the agent."
+                                f"A2A v1.0 API key scheme '{name}' transmits secrets in URL "
+                                "query parameters (leaks into logs, proxies, and Referer headers)."
                             ),
                         )
                     )
-                for req_scheme, req_scopes in req.items():
-                    if isinstance(schemes, Mapping) and req_scheme not in schemes:
+                elif loc_v1 not in {"header", "cookie"}:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_INVALID_SECURITY_SCHEME",
+                            severity="MEDIUM",
+                            field=f"{base_field}.apiKeySecurityScheme.location",
+                            detail=(
+                                f"apiKeySecurityScheme '{name}' has invalid location {loc_v1!r} "
+                                "(expected 'header', 'cookie', or 'query')."
+                            ),
+                        )
+                    )
+                if not key_name:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_INVALID_SECURITY_SCHEME",
+                            severity="MEDIUM",
+                            field=f"{base_field}.apiKeySecurityScheme.name",
+                            detail=f"apiKeySecurityScheme '{name}' missing required 'name'.",
+                        )
+                    )
+
+            if isinstance(v1_http, Mapping):
+                http_scheme = str(v1_http.get("scheme", "")).strip().lower()
+                if http_scheme in {"none", "anonymous", "public", ""}:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_ANONYMOUS_SECURITY_SCHEME",
+                            severity="HIGH",
+                            field=f"{base_field}.httpAuthSecurityScheme.scheme",
+                            detail=(
+                                f"A2A v1.0 HTTP auth scheme '{name}' uses anonymous/empty "
+                                f"scheme {http_scheme!r}."
+                            ),
+                        )
+                    )
+                elif http_scheme == "basic":
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_WEAK_BASIC_AUTH",
+                            severity="MEDIUM",
+                            field=f"{base_field}.httpAuthSecurityScheme.scheme",
+                            detail=(
+                                f"A2A v1.0 HTTP auth scheme '{name}' uses HTTP Basic credentials "
+                                "instead of short-lived Bearer/OAuth2/mTLS tokens."
+                            ),
+                        )
+                    )
+
+            if isinstance(v1_oauth2, Mapping):
+                v1_flows = v1_oauth2.get("flows")
+                if isinstance(v1_flows, Mapping):
+                    findings.extend(
+                        _audit_oauth_flows(
+                            str(name), v1_flows, f"{base_field}.oauth2SecurityScheme"
+                        )
+                    )
+
+            if isinstance(v1_oidc, Mapping):
+                if not str(v1_oidc.get("openIdConnectUrl", "")).strip():
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_INVALID_SECURITY_SCHEME",
+                            severity="MEDIUM",
+                            field=f"{base_field}.openIdConnectSecurityScheme.openIdConnectUrl",
+                            detail=(
+                                f"openIdConnectSecurityScheme '{name}' missing required "
+                                "'openIdConnectUrl'."
+                            ),
+                        )
+                    )
+
+            # --- Legacy v0.3 OpenAPI flat keys (backward compatibility) ---
+            if not is_v1_scheme:
+                stype = str(spec.get("type", "")).strip().lower()
+                scheme_name = str(spec.get("scheme", "")).strip().lower()
+                loc = str(spec.get("in") or spec.get("location") or "").strip().lower()
+
+                if stype in {"none", "anonymous", "public"} or scheme_name in {
+                    "none",
+                    "anonymous",
+                }:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_ANONYMOUS_SECURITY_SCHEME",
+                            severity="HIGH",
+                            field=base_field,
+                            detail=(
+                                f"Security scheme '{name}' allows unauthenticated/anonymous access."
+                            ),
+                        )
+                    )
+                if stype == "http" and scheme_name == "basic":
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_WEAK_BASIC_AUTH",
+                            severity="MEDIUM",
+                            field=base_field,
+                            detail=(
+                                f"Security scheme '{name}' uses HTTP Basic credentials instead of "
+                                "short-lived bearer/OAuth2/mTLS tokens."
+                            ),
+                        )
+                    )
+                if stype == "apikey" and loc == "query":
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-04",
+                            code="A2A_API_KEY_IN_QUERY",
+                            severity="HIGH",
+                            field=base_field,
+                            detail=(
+                                f"API key scheme '{name}' transmits secrets in URL query "
+                                "parameters (leaks into logs, proxies, and Referer headers)."
+                            ),
+                        )
+                    )
+                flows = spec.get("flows")
+                if isinstance(flows, Mapping):
+                    findings.extend(_audit_oauth_flows(str(name), flows, base_field))
+
+    # G-02: Card-level v1.0 securityRequirements AND legacy v0.3 security
+    schemes_map = schemes if isinstance(schemes, Mapping) else None
+    if isinstance(security_reqs_v1, list):
+        findings.extend(
+            _audit_security_requirement_list(
+                security_reqs_v1,
+                schemes=schemes_map,
+                field_prefix="securityRequirements",
+                is_v1_format=True,
+            )
+        )
+    if isinstance(security_reqs_v03, list):
+        findings.extend(
+            _audit_security_requirement_list(
+                security_reqs_v03,
+                schemes=schemes_map,
+                field_prefix="security",
+                is_v1_format=False,
+            )
+        )
+
+    # G-02: Skill-level v1.0 securityRequirements AND legacy v0.3 security
+    for s_idx, skill in enumerate(skills):
+        if not isinstance(skill, Mapping):
+            continue
+        sk_v1 = skill.get("securityRequirements")
+        if isinstance(sk_v1, list):
+            findings.extend(
+                _audit_security_requirement_list(
+                    sk_v1,
+                    schemes=schemes_map,
+                    field_prefix=f"skills[{s_idx}].securityRequirements",
+                    is_v1_format=True,
+                )
+            )
+        sk_v03 = skill.get("security")
+        if isinstance(sk_v03, list):
+            findings.extend(
+                _audit_security_requirement_list(
+                    sk_v03,
+                    schemes=schemes_map,
+                    field_prefix=f"skills[{s_idx}].security",
+                    is_v1_format=False,
+                )
+            )
+
+    return findings
+
+
+def _audit_v1_structure(card: Mapping[str, Any], *, strict_v1: bool = False) -> list[A2AFinding]:
+    """Audit A2A v1.0 structural schema requirements (G-11 / CARD-STRUCT-001 / CARD-DISC)."""
+    findings: list[A2AFinding] = []
+
+    # Validate supportedInterfaces entries whenever present
+    ifaces = card.get("supportedInterfaces")
+    if ifaces is not None:
+        if not isinstance(ifaces, list) or len(ifaces) == 0:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_EMPTY_SUPPORTED_INTERFACES",
+                    severity="HIGH",
+                    field="supportedInterfaces",
+                    detail="A2A v1.0 'supportedInterfaces' must be a non-empty array.",
+                )
+            )
+        else:
+            for idx, iface in enumerate(ifaces):
+                if not isinstance(iface, Mapping):
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-01",
+                            code="A2A_INVALID_INTERFACE_ENTRY",
+                            severity="HIGH",
+                            field=f"supportedInterfaces[{idx}]",
+                            detail="supportedInterfaces entry must be an AgentInterface object.",
+                        )
+                    )
+                    continue
+                binding = str(iface.get("protocolBinding", "")).strip()
+                if not binding:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-01",
+                            code="A2A_INVALID_PROTOCOL_BINDING",
+                            severity="HIGH",
+                            field=f"supportedInterfaces[{idx}].protocolBinding",
+                            detail=(
+                                "AgentInterface missing required 'protocolBinding' "
+                                "(expected 'JSONRPC', 'GRPC', 'HTTP+JSON', or RFC 3986 URI)."
+                            ),
+                        )
+                    )
+                elif binding not in VALID_CORE_PROTOCOL_BINDINGS:
+                    parsed_b = urlparse(binding)
+                    if not (parsed_b.scheme and (parsed_b.netloc or parsed_b.path)):
                         findings.append(
                             A2AFinding(
-                                vector="A2A-04",
-                                code="A2A_UNKNOWN_SECURITY_SCHEME_REF",
-                                severity="MEDIUM",
-                                field=f"security[{idx}].{req_scheme}",
+                                vector="A2A-01",
+                                code="A2A_INVALID_PROTOCOL_BINDING",
+                                severity="HIGH",
+                                field=f"supportedInterfaces[{idx}].protocolBinding",
                                 detail=(
-                                    f"Security requirement references undeclared "
-                                    f"scheme '{req_scheme}'."
+                                    f"Invalid protocolBinding {binding!r}; must be one of "
+                                    f"{sorted(VALID_CORE_PROTOCOL_BINDINGS)} or a versioned URI."
                                 ),
                             )
                         )
-                    if isinstance(req_scopes, list):
-                        for sc in req_scopes:
-                            if str(sc).strip().lower() in _WILDCARD_TOKENS:
-                                findings.append(
-                                    A2AFinding(
-                                        vector="A2A-04",
-                                        code="A2A_WILDCARD_SECURITY_SCOPE",
-                                        severity="HIGH",
-                                        field=f"security[{idx}].{req_scheme}",
-                                        detail=(
-                                            f"Over-broad wildcard scope {sc!r} in "
-                                            "security requirement."
-                                        ),
-                                    )
-                                )
+                pver = str(iface.get("protocolVersion", "")).strip()
+                if not pver or not _PROTOCOL_VERSION_RE.match(pver):
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-01",
+                            code="A2A_INVALID_PROTOCOL_VERSION",
+                            severity="MEDIUM",
+                            field=f"supportedInterfaces[{idx}].protocolVersion",
+                            detail=(
+                                f"AgentInterface protocolVersion {pver!r} missing or malformed "
+                                "(expected Major.Minor e.g. '1.0')."
+                            ),
+                        )
+                    )
+
+    if not strict_v1:
+        return findings
+
+    # Strict A2A v1.0 ACTS compliance checks (CARD-STRUCT-001, CARD-DISC-002, CARD-DISC-006)
+    if not isinstance(ifaces, list) or len(ifaces) == 0:
+        if not any(f.code == "A2A_EMPTY_SUPPORTED_INTERFACES" for f in findings):
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_MISSING_SUPPORTED_INTERFACES",
+                    severity="HIGH",
+                    field="supportedInterfaces",
+                    detail="A2A v1.0 requires non-empty 'supportedInterfaces' (CARD-DISC-002).",
+                )
+            )
+
+    for req_str in ("description", "version"):
+        if not isinstance(card.get(req_str), str) or not str(card.get(req_str)).strip():
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_V1_MISSING_REQUIRED_FIELD",
+                    severity="MEDIUM",
+                    field=req_str,
+                    detail=f"A2A v1.0 AgentCard missing required string field '{req_str}'.",
+                )
+            )
+    if not isinstance(card.get("capabilities"), Mapping):
+        findings.append(
+            A2AFinding(
+                vector="A2A-01",
+                code="A2A_V1_MISSING_REQUIRED_FIELD",
+                severity="MEDIUM",
+                field="capabilities",
+                detail="A2A v1.0 AgentCard missing required 'capabilities' object.",
+            )
+        )
+    for list_req in ("defaultInputModes", "defaultOutputModes", "skills"):
+        val = card.get(list_req)
+        if not isinstance(val, list) or len(val) == 0:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_V1_MISSING_REQUIRED_FIELD",
+                    severity="MEDIUM",
+                    field=list_req,
+                    detail=f"A2A v1.0 AgentCard requires non-empty '{list_req}' array.",
+                )
+            )
+
+    skills = card.get("skills")
+    if isinstance(skills, list):
+        for idx, sk in enumerate(skills):
+            if not isinstance(sk, Mapping):
+                continue
+            for sf in ("id", "name", "description"):
+                if not isinstance(sk.get(sf), str) or not str(sk.get(sf)).strip():
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-01",
+                            code="A2A_V1_MISSING_SKILL_FIELD",
+                            severity="MEDIUM",
+                            field=f"skills[{idx}].{sf}",
+                            detail=f"A2A v1.0 AgentSkill missing required field '{sf}'.",
+                        )
+                    )
+            tags = sk.get("tags")
+            if not isinstance(tags, list) or len(tags) == 0:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-01",
+                        code="A2A_V1_MISSING_SKILL_FIELD",
+                        severity="MEDIUM",
+                        field=f"skills[{idx}].tags",
+                        detail="A2A v1.0 AgentSkill requires non-empty 'tags' array.",
+                    )
+                )
+
+    # Flag deprecated v0.3 fields removed in v1.0 (`CARD-DISC-006`)
+    for legacy_key in (
+        "url",
+        "protocolVersion",
+        "preferredTransport",
+        "additionalInterfaces",
+        "supportsAuthenticatedExtendedCard",
+    ):
+        if legacy_key in card:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_LEGACY_V03_FIELD",
+                    severity="MEDIUM",
+                    field=legacy_key,
+                    detail=(
+                        f"Deprecated A2A v0.3 top-level field '{legacy_key}' was removed in "
+                        "A2A v1.0 (use supportedInterfaces / capabilities.extendedAgentCard)."
+                    ),
+                )
+            )
+    caps = card.get("capabilities")
+    if isinstance(caps, Mapping) and "stateTransitionHistory" in caps:
+        findings.append(
+            A2AFinding(
+                vector="A2A-01",
+                code="A2A_LEGACY_V03_FIELD",
+                severity="MEDIUM",
+                field="capabilities.stateTransitionHistory",
+                detail=(
+                    "Deprecated A2A v0.3 field 'capabilities.stateTransitionHistory' was "
+                    "removed in A2A v1.0."
+                ),
+            )
+        )
 
     return findings
 
 
 def _audit_issuer_domain_consistency(card: Mapping[str, Any]) -> list[A2AFinding]:
-    """Check AgentCard endpoint host vs provider.url domain (`A2A-01`)."""
+    """Check AgentCard endpoint host (HTTPS or gRPC authority) vs provider.url (`A2A-01`)."""
     findings: list[A2AFinding] = []
-    primary_url = _extract_primary_agent_url(card)
+    primary_url, primary_binding = _extract_primary_agent_endpoint(card)
     provider = card.get("provider")
     if not primary_url or not isinstance(provider, Mapping):
         return findings
@@ -1912,7 +2962,7 @@ def _audit_issuer_domain_consistency(card: Mapping[str, Any]) -> list[A2AFinding
     if not isinstance(prov_url, str) or not prov_url.strip():
         return findings
 
-    agent_host = (urlparse(primary_url).hostname or "").strip().lower()
+    agent_host = _extract_endpoint_host(primary_url, primary_binding)
     prov_host = (urlparse(prov_url).hostname or "").strip().lower()
     if not agent_host or not prov_host:
         return findings
@@ -1944,7 +2994,10 @@ def _audit_issuer_domain_consistency(card: Mapping[str, Any]) -> list[A2AFinding
             iface_url = item.get("url")
             if not isinstance(iface_url, str) or not iface_url.strip():
                 continue
-            iface_host = (urlparse(iface_url).hostname or "").strip().lower()
+            iface_binding = str(
+                item.get("protocolBinding") or item.get("transport") or ""
+            ).strip()
+            iface_host = _extract_endpoint_host(iface_url, iface_binding)
             iface_dom = _registrable_domain(iface_host)
             if iface_dom and prov_dom and iface_dom != prov_dom:
                 findings.append(
@@ -1983,20 +3036,26 @@ def audit_a2a_task_context(
     task_context: Mapping[str, Any],
     *,
     seen_bindings: Mapping[str, tuple[str, str]] | None = None,
+    expected_interface_tenant: str | None = None,
 ) -> list[A2AFinding]:
     """Audit A2A ``taskId`` / ``contextId`` unpredictability & tenant/client isolation (`A2A-05`).
 
     ``task_context`` may contain:
       - ``taskId`` / ``task_id``
       - ``contextId`` / ``context_id``
-      - ``tenantId`` / ``tenant_id``
+      - ``tenant`` (normative A2A v1.0) / ``tenantId`` / ``tenant_id``
       - ``clientId`` / ``client_id``
       - ``bindingToken`` / ``binding_token`` (optional cryptographic binding)
     """
     findings: list[A2AFinding] = []
     task_id = str(task_context.get("taskId") or task_context.get("task_id") or "").strip()
     context_id = str(task_context.get("contextId") or task_context.get("context_id") or "").strip()
-    tenant_id = str(task_context.get("tenantId") or task_context.get("tenant_id") or "").strip()
+    tenant_id = str(
+        task_context.get("tenant")
+        or task_context.get("tenantId")
+        or task_context.get("tenant_id")
+        or ""
+    ).strip()
     client_id = str(task_context.get("clientId") or task_context.get("client_id") or "").strip()
 
     for label, identifier in (("taskId", task_id), ("contextId", context_id)):
@@ -2064,10 +3123,25 @@ def audit_a2a_task_context(
                 vector="A2A-05",
                 code="A2A_MISSING_CLIENT_TENANT_BINDING",
                 severity="HIGH",
-                field="tenantId",
+                field="tenant",
                 detail=(
-                    "Task/context lacks explicit 'tenantId' or 'clientId' ownership binding "
-                    "(cross-client state leakage risk under A2ABreak A2A-05)."
+                    "Task/context lacks explicit 'tenant' (or 'tenantId'/'clientId') ownership "
+                    "binding (cross-client state leakage risk under A2ABreak A2A-05)."
+                ),
+            )
+        )
+
+    # G-12 / CARD-CLIENT-001: request tenant MUST match selected AgentInterface.tenant
+    if expected_interface_tenant and tenant_id != expected_interface_tenant.strip():
+        findings.append(
+            A2AFinding(
+                vector="A2A-05",
+                code="A2A_TENANT_INTERFACE_MISMATCH",
+                severity="CRITICAL",
+                field="tenant",
+                detail=(
+                    f"Request tenant {tenant_id!r} does not match AgentInterface.tenant "
+                    f"{expected_interface_tenant!r} (violates A2A v1.0 CARD-CLIENT-001)."
                 ),
             )
         )
@@ -2096,7 +3170,66 @@ def audit_a2a_task_context(
     return findings
 
 
-# ─── 7. Full AgentCard Audit Entry Point ──────────────────────────────────────
+# ─── 7. Full AgentCard Audit Entry Point & Strict Raw-JSON Guard ──────────────
+
+
+def _normalize_dual_case_key(key: str) -> str:
+    return key.replace("_", "").lower()
+
+
+def parse_strict_agent_card_json(
+    raw_json: str | bytes,
+) -> tuple[dict[str, Any], list[A2AFinding]]:
+    """Parse raw AgentCard JSON while catching duplicate keys & snake/camel smuggling (`G-13`).
+
+    Directly defends against RFC 8785 parser differentials and `a2a-tck#261` (`S4-REJECT-005`)
+    where an attacker injects duplicate keys or pairs like ``default_input_modes`` alongside
+    ``defaultInputModes`` that ProtoJSON/SDK deserializers silently drop or overwrite.
+    """
+    text = raw_json.decode("utf-8") if isinstance(raw_json, bytes) else str(raw_json)
+    findings: list[A2AFinding] = []
+
+    def _strict_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        seen_norm: dict[str, str] = {}
+        for k, v in pairs:
+            if k in obj:
+                findings.append(
+                    A2AFinding(
+                        vector="A2A-01",
+                        code="A2A_JSON_DUPLICATE_KEY",
+                        severity="CRITICAL",
+                        field=k,
+                        detail=(
+                            f"Duplicate JSON object key {k!r} detected in raw AgentCard JSON "
+                            "(parser differential / signature smuggling risk)."
+                        ),
+                    )
+                )
+            else:
+                norm = _normalize_dual_case_key(k)
+                prev = seen_norm.get(norm)
+                if prev is not None and prev != k and ("_" in k or "_" in prev):
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-01",
+                            code="A2A_JSON_DUAL_CASE_SMUGGLING",
+                            severity="CRITICAL",
+                            field=k,
+                            detail=(
+                                f"Dual snake_case/camelCase keys ({prev!r} vs {k!r}) in the "
+                                "same JSON object (ProtoJSON smuggling / S4-REJECT-005)."
+                            ),
+                        )
+                    )
+                seen_norm[norm] = k
+            obj[k] = v
+        return obj
+
+    parsed = json.loads(text, object_pairs_hook=_strict_pairs_hook)
+    if not isinstance(parsed, dict):
+        raise ValueError("AgentCard JSON must be a top-level object")
+    return parsed, findings
 
 
 def _decision_from_findings(findings: Sequence[A2AFinding]) -> PolicyDecision:
@@ -2107,16 +3240,35 @@ def _decision_from_findings(findings: Sequence[A2AFinding]) -> PolicyDecision:
     return "human_review"
 
 
+def _extract_primary_interface_tenant(card: Mapping[str, Any]) -> str | None:
+    ifaces = card.get("supportedInterfaces")
+    if isinstance(ifaces, list):
+        for item in ifaces:
+            if isinstance(item, Mapping):
+                t = str(item.get("tenant", "")).strip()
+                if t:
+                    return t
+    return None
+
+
 def audit_agent_card(
     card: Mapping[str, Any],
     *,
     hmac_secret: bytes | str | None = None,
     public_key_pem: bytes | str | None = None,
+    public_keys_by_kid: Mapping[str, bytes | str] | None = None,
+    jwks: Mapping[str, Any] | None = None,
+    revoked_kids: frozenset[str] | set[str] | None = None,
+    trusted_jku_origins: Sequence[str] = (),
     allow_unsigned: bool = False,
+    require_crypto_verification: bool = True,
+    allow_symmetric_jws: bool | None = None,
+    strict_v1: bool = False,
     now_epoch: int | None = None,
     webhook_urls: Sequence[str] = (),
     artifacts: Sequence[Mapping[str, Any]] | None = None,
     task_context: Mapping[str, Any] | None = None,
+    extra_findings: Sequence[A2AFinding] = (),
 ) -> A2ACardAuditReport:
     """Run the full A2A v1.0 + A2ABreak (`A2A-01..A2A-05`) audit on an AgentCard."""
     if not isinstance(card, Mapping):
@@ -2126,7 +3278,7 @@ def audit_agent_card(
     agent_url = _extract_primary_agent_url(card)
     digest = compute_agent_card_digest(card, include_signatures=True)
 
-    findings: list[A2AFinding] = []
+    findings: list[A2AFinding] = list(extra_findings)
 
     if not agent_name:
         findings.append(
@@ -2149,32 +3301,66 @@ def audit_agent_card(
             )
         )
 
+    # G-11: A2A v1.0 structural schema checks
+    findings.extend(_audit_v1_structure(card, strict_v1=strict_v1))
+
     # A2A-01: RFC 7515 JWS signature verification & issuer domain parity
     sig_checks, sig_findings = verify_agent_card_signatures(
         card,
         hmac_secret=hmac_secret,
         public_key_pem=public_key_pem,
+        public_keys_by_kid=public_keys_by_kid,
+        jwks=jwks,
+        revoked_kids=revoked_kids,
+        trusted_jku_origins=trusted_jku_origins,
         allow_unsigned=allow_unsigned,
+        require_crypto_verification=require_crypto_verification,
+        allow_symmetric_jws=allow_symmetric_jws,
         now_epoch=now_epoch,
     )
     findings.extend(sig_findings)
     findings.extend(_audit_issuer_domain_consistency(card))
 
-    # A2A-02: HTTPS & SSRF checks across all card URLs + caller-supplied webhook URLs
-    for field_name, url_val in _collect_card_urls(card):
-        findings.extend(check_url_ssrf_and_tls(url_val, field_name=field_name))
+    # A2A-02: HTTPS / gRPC authority & SSRF checks across all card URLs + OAuth2/OIDC + webhooks
+    for field_name, url_val, binding in _collect_card_endpoints(card):
+        findings.extend(
+            check_url_ssrf_and_tls(url_val, field_name=field_name, protocol_binding=binding)
+        )
     for idx, wh in enumerate(webhook_urls):
         findings.extend(check_url_ssrf_and_tls(wh, field_name=f"pushNotification[{idx}]"))
 
-    # A2A-03: 5-layer prompt injection & tool poisoning across skills/description/examples/artifacts
+    # A2A-03: 5-layer prompt injection + v1.0 Part security scan across card & artifacts
     findings.extend(_scan_a2a_text_poisoning(card, artifacts=artifacts))
+    allowed_out_modes = (
+        card.get("defaultOutputModes")
+        if isinstance(card.get("defaultOutputModes"), list)
+        else None
+    )
+    for art_list_prefix, art_list in (
+        ("artifacts", card.get("artifacts") if isinstance(card.get("artifacts"), list) else ()),
+        ("artifact", artifacts or ()),
+    ):
+        for a_idx, art in enumerate(art_list):
+            if isinstance(art, Mapping) and isinstance(art.get("parts"), list):
+                findings.extend(
+                    audit_a2a_parts(
+                        art["parts"],
+                        field_prefix=f"{art_list_prefix}[{a_idx}].parts",
+                        allowed_media_types=allowed_out_modes if strict_v1 else None,
+                    )
+                )
 
-    # A2A-04: Authentication / securitySchemes hardening
+    # A2A-04: Authentication / securitySchemes / securityRequirements hardening
     findings.extend(_audit_a2a_authentication(card))
 
-    # A2A-05: Optional task/context isolation check
+    # A2A-05: Optional task/context isolation & tenant-interface parity check
     if task_context is not None:
-        findings.extend(audit_a2a_task_context(task_context))
+        findings.extend(
+            audit_a2a_task_context(
+                task_context,
+                expected_interface_tenant=_extract_primary_interface_tenant(card),
+            )
+        )
 
     decision = _decision_from_findings(findings)
     passed = len(findings) == 0
@@ -2199,6 +3385,46 @@ def audit_agent_card(
         signature_checks=sig_checks,
         findings=tuple(findings),
         reason=reason,
+    )
+
+
+def audit_agent_card_json(
+    raw_json: str | bytes,
+    *,
+    hmac_secret: bytes | str | None = None,
+    public_key_pem: bytes | str | None = None,
+    public_keys_by_kid: Mapping[str, bytes | str] | None = None,
+    jwks: Mapping[str, Any] | None = None,
+    revoked_kids: frozenset[str] | set[str] | None = None,
+    trusted_jku_origins: Sequence[str] = (),
+    allow_unsigned: bool = False,
+    require_crypto_verification: bool = True,
+    allow_symmetric_jws: bool | None = None,
+    strict_v1: bool = False,
+    now_epoch: int | None = None,
+    webhook_urls: Sequence[str] = (),
+    artifacts: Sequence[Mapping[str, Any]] | None = None,
+    task_context: Mapping[str, Any] | None = None,
+) -> A2ACardAuditReport:
+    """Parse raw AgentCard JSON strictly (rejecting duplicate/dual-case keys) and run full audit."""
+    card, parse_findings = parse_strict_agent_card_json(raw_json)
+    return audit_agent_card(
+        card,
+        hmac_secret=hmac_secret,
+        public_key_pem=public_key_pem,
+        public_keys_by_kid=public_keys_by_kid,
+        jwks=jwks,
+        revoked_kids=revoked_kids,
+        trusted_jku_origins=trusted_jku_origins,
+        allow_unsigned=allow_unsigned,
+        require_crypto_verification=require_crypto_verification,
+        allow_symmetric_jws=allow_symmetric_jws,
+        strict_v1=strict_v1,
+        now_epoch=now_epoch,
+        webhook_urls=webhook_urls,
+        artifacts=artifacts,
+        task_context=task_context,
+        extra_findings=parse_findings,
     )
 
 
@@ -2418,6 +3644,7 @@ def audit_a2a_delegation(
     prev_subject: str | None = None
     prev_spend: int | None = None
     prev_currency: str | None = None
+    prev_payees: set[str] | None = None
     root_max_depth: int | None = None
 
     effective_servers: set[str] = set()
@@ -2425,6 +3652,7 @@ def audit_a2a_delegation(
     effective_mutating: bool = False
     effective_spend: int | None = None
     effective_currency: str = ""
+    effective_payees: set[str] | None = None
 
     for idx, hop in enumerate(raw_hops):
         hfield = f"hops[{idx}]"
@@ -2652,6 +3880,42 @@ def audit_a2a_delegation(
             prev_currency = hop_curr
             effective_currency = hop_curr
 
+        # Payee allowlist monotonic narrowing (closes arXiv:2612.03456v1 payee-unbinding gap)
+        if "allowed_payees" in hop:
+            raw_payees = hop.get("allowed_payees")
+            if isinstance(raw_payees, list):
+                payees_list = [str(p).strip() for p in raw_payees if str(p).strip()]
+                findings.extend(_check_wildcards(payees_list, f"{hfield}.allowed_payees"))
+                payees_norm = {p.lower() for p in payees_list}
+                if prev_payees is not None and not payees_norm.issubset(prev_payees):
+                    extra_p = sorted(payees_norm - prev_payees)
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-06",
+                            code="A2A_PAYEE_PRIVILEGE_ESCALATION",
+                            severity="CRITICAL",
+                            field=f"{hfield}.allowed_payees",
+                            detail=(
+                                f"Hop {idx} widened allowed_payees beyond parent: added {extra_p}."
+                            ),
+                        )
+                    )
+                prev_payees = payees_norm
+                effective_payees = payees_norm
+        elif prev_payees is not None:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-06",
+                    code="A2A_PAYEE_ALLOWLIST_DROPPED",
+                    severity="CRITICAL",
+                    field=f"{hfield}.allowed_payees",
+                    detail=(
+                        f"Hop {idx} dropped parent allowed_payees restriction, permitting "
+                        "arbitrary payee-address substitution."
+                    ),
+                )
+            )
+
         prev_servers = servers_set
         prev_tools = tools_set
         if "allowed_scopes" in hop:
@@ -2817,6 +4081,42 @@ def audit_a2a_delegation(
                         ),
                     )
                 )
+
+            # Enforce bound payee address whenever delegation chain specifies allowed_payees
+            mandate_payee = str(
+                mandate.get("pay_to")
+                or mandate.get("payTo")
+                or mandate.get("payee")
+                or mandate.get("recipient")
+                or ""
+            ).strip()
+            if effective_payees is not None:
+                if not mandate_payee:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-06",
+                            code="A2A_MISSING_PAYEE_BINDING",
+                            severity="CRITICAL",
+                            field="payment_mandate.pay_to",
+                            detail=(
+                                "Delegation chain binds allowed_payees, but payment_mandate omits "
+                                "pay_to/payee address (arXiv:2612.03456v1 payee-unbinding risk)."
+                            ),
+                        )
+                    )
+                elif mandate_payee.lower() not in effective_payees:
+                    findings.append(
+                        A2AFinding(
+                            vector="A2A-06",
+                            code="A2A_UNAUTHORIZED_PAYEE",
+                            severity="CRITICAL",
+                            field="payment_mandate.pay_to",
+                            detail=(
+                                f"Payment mandate payee {mandate_payee!r} is not authorized by "
+                                "leaf delegation allowed_payees."
+                            ),
+                        )
+                    )
 
             if "slippage_bps" in mandate:
                 slip = mandate["slippage_bps"]

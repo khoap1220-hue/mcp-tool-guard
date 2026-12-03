@@ -1,12 +1,13 @@
-"""Two-door A2A Agent Card (`/.well-known/agent.json`) and `a2a-x402` (v2) helpers.
+"""Two-door A2A v1.0 Agent Card (`/.well-known/agent-card.json`) and `a2a-x402` (v2) helpers.
 
 Supports:
-1. Generating a spec-aligned A2A Agent Card compatible with `a2aproject/A2A` and
-   Google Cloud AI Agent Marketplace / Gemini Enterprise partner listings.
+1. Generating a spec-aligned A2A v1.0.1 Agent Card (`supportedInterfaces`, Proto3 `oneof`
+   `securitySchemes`, `securityRequirements`, `capabilities.extendedAgentCard`) compatible
+   with `a2aproject/A2A` (`v1.0.1`), `a2a-itk` ACTS, and enterprise A2A gateways (with
+   opt-in `legacy_v03=True` for backward-compatibility testing).
 2. Emitting and validating `x402Version: 2` HTTP 402 Payment Required envelopes
    (Base USDC `eip155:8453`, exact integer decimal conversion — zero IEEE-754
-   floating-point rounding) compatible with Coinbase CDP Bazaar and Circle
-   Discovery API.
+   floating-point rounding) compatible with `x402-foundation/x402` and Coinbase CDP Bazaar.
 """
 
 from __future__ import annotations
@@ -70,18 +71,28 @@ def build_agent_card(
         "Stateless MCP 2026-07-28 header-body consistency, Google mcp-toolbox YAML auditing, "
         "and monotonic A2A capability attenuation."
     ),
-    version: str = "0.3.0",
+    version: str = "0.4.0",
     provider_org: str = "Khoa Phan Engineering",
     provider_url: str = "https://khoaphan.dev/services/",
+    protocol_binding: str = "JSONRPC",
+    tenant: str = "",
     skills: Sequence[dict[str, Any]] | None = None,
+    security_schemes: dict[str, Any] | None = None,
+    security_requirements: list[dict[str, Any]] | None = None,
     x402_enabled: bool = False,
     pay_to: str = "",
     price_usdc: str = "0.05",
     network: str = BASE_MAINNET_NETWORK,
+    legacy_v03: bool = False,
 ) -> dict[str, Any]:
-    """Build a canonical A2A `/.well-known/agent.json` Agent Card."""
+    """Build a canonical A2A v1.0.1 `/.well-known/agent-card.json` Agent Card.
+
+    Pass ``legacy_v03=True`` only when emitting a legacy A2A v0.3.0 card for
+    backward-compatibility testing.
+    """
     clean_url = url.strip().rstrip("/")
-    if not clean_url.startswith(("https://", "http://")):
+    binding_upper = protocol_binding.strip().upper()
+    if binding_upper != "GRPC" and not clean_url.startswith(("https://", "http://")):
         raise ValueError("Agent Card url must start with https:// or http://")
 
     default_skills = list(skills) if skills is not None else [
@@ -125,7 +136,7 @@ def build_agent_card(
         atomic = usdc_to_atomic_units(price_usdc)
         extensions.append(
             {
-                "uri": "https://github.com/google-agentic-commerce/a2a-x402/v0.1",
+                "uri": "https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2",
                 "description": "Supports HTTP 402 x402 v2 USDC per-call settlement.",
                 "required": False,
                 "params": {
@@ -139,12 +150,59 @@ def build_agent_card(
             }
         )
 
+    if legacy_v03:
+        return {
+            "name": name,
+            "description": description,
+            "url": clean_url,
+            "version": version,
+            "protocolVersion": "0.3.0",
+            "provider": {
+                "organization": provider_org,
+                "url": provider_url,
+            },
+            "capabilities": {
+                "streaming": False,
+                "pushNotifications": False,
+                "stateTransitionHistory": False,
+                "extensions": extensions,
+            },
+            "defaultInputModes": ["application/json"],
+            "defaultOutputModes": ["application/json"],
+            "skills": default_skills,
+        }
+
+    interface_entry: dict[str, Any] = {
+        "url": clean_url,
+        "protocolBinding": protocol_binding.strip() or "JSONRPC",
+        "protocolVersion": "1.0",
+    }
+    if tenant.strip():
+        interface_entry["tenant"] = tenant.strip()
+
+    default_schemes = (
+        dict(security_schemes)
+        if security_schemes is not None
+        else {
+            "bearerAuth": {
+                "httpAuthSecurityScheme": {
+                    "scheme": "Bearer",
+                    "bearerFormat": "JWT",
+                }
+            }
+        }
+    )
+    default_reqs = (
+        list(security_requirements)
+        if security_requirements is not None
+        else [{"schemes": {"bearerAuth": {"list": []}}}]
+    )
+
     return {
         "name": name,
         "description": description,
-        "url": clean_url,
         "version": version,
-        "protocolVersion": "0.3.0",
+        "supportedInterfaces": [interface_entry],
         "provider": {
             "organization": provider_org,
             "url": provider_url,
@@ -152,9 +210,11 @@ def build_agent_card(
         "capabilities": {
             "streaming": False,
             "pushNotifications": False,
-            "stateTransitionHistory": False,
+            "extendedAgentCard": False,
             "extensions": extensions,
         },
+        "securitySchemes": default_schemes,
+        "securityRequirements": default_reqs,
         "defaultInputModes": ["application/json"],
         "defaultOutputModes": ["application/json"],
         "skills": default_skills,

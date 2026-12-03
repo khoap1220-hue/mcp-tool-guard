@@ -1,7 +1,7 @@
 {
   "capabilities": {
+    "extendedAgentCard": false,
     "pushNotifications": false,
-    "stateTransitionHistory": true,
     "streaming": true
   },
   "defaultInputModes": [
@@ -12,16 +12,19 @@
   ],
   "description": "Verified A2A v1.0 billing reconciliation agent for Acme Finance.",
   "name": "acme-billing-agent",
-  "protocolVersion": "1.0",
   "provider": {
     "organization": "Acme Finance",
     "url": "https://acme-finance.example"
   },
-  "security": [
+  "securityRequirements": [
     {
-      "oauth2": [
-        "invoices:read"
-      ]
+      "schemes": {
+        "oauth2": {
+          "list": [
+            "invoices:read"
+          ]
+        }
+      }
     }
   ],
   "securitySchemes": {},
@@ -47,12 +50,23 @@
       ]
     }
   ],
-  "url": "https://agent.acme-finance.example/a2a",
+  "supportedInterfaces": [
+    {
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0",
+      "url": "https://agent.acme-finance.example/a2a"
+    },
+    {
+      "protocolBinding": "GRPC",
+      "protocolVersion": "1.0",
+      "url": "grpc.acme-finance.example:443"
+    }
+  ],
   "version": "1.0.0",
   "signatures": [
     {
       "protected": "eyJhbGciOiJIUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL2EyYS1hZ2VudC1jYXJkK2pzb24iLCJraWQiOiJhY21lLWNhcmQta2V5LTIwMjYiLCJ0eXAiOiJKT1NFIn0",
-      "signature": "5vt097iHYU2alVDZppC1_CXOsvhYX5woI0g73xPuB5w",
+      "signature": "6OF2GcjiwjgfK4LAlODetnbB2xkOZDu30HaZWe8pb7E",
       "header": {
         "kid": "acme-card-key-2026"
       }

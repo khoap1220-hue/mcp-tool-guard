@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zero-dependency MCP & A2A v1.0 security guardrails: RFC 8785 JCS AgentCard pinning, RFC 7515 JWS verification, A2ABreak scanner, AP2/x402 delegation guard, Stateless MCP 2026-07-28, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"

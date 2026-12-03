@@ -15,6 +15,7 @@ from .a2a_guard import (
     audit_a2a_delegation,
     audit_agent_card,
     load_agent_card_lockfile,
+    parse_strict_agent_card_json,
     pin_agent_card,
     save_agent_card_lockfile,
     select_pinned_card_record,
@@ -380,9 +381,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_card = sub.add_parser(
         "agent-card",
-        help="Emit a canonical A2A /.well-known/agent.json card (with optional a2a-x402 metadata).",
+        help="Emit a canonical A2A v1.0 /.well-known/agent-card.json (with optional a2a-x402).",
     )
-    p_card.add_argument("--url", required=True, help="Public HTTPS base URL of the agent.")
+    p_card.add_argument("--url", required=True, help="Public HTTPS base URL (or gRPC host:port).")
     p_card.add_argument("--name", default="mcp-tool-guard", help="Agent name.")
     p_card.add_argument("--pay-to", default="", help="Optional EVM payTo address for a2a-x402.")
     p_card.add_argument("--price-usdc", default="0.05", help="Per-call USDC price (default: 0.05).")
@@ -390,6 +391,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--network",
         default=BASE_MAINNET_NETWORK,
         help=f"x402 settlement network (default: {BASE_MAINNET_NETWORK}).",
+    )
+    p_card.add_argument(
+        "--legacy-v03",
+        action="store_true",
+        help="Emit legacy A2A v0.3 schema instead of normative A2A v1.0.",
     )
     p_card.set_defaults(func=_cmd_agent_card)
 
@@ -409,9 +415,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to PEM public key for asymmetric JWS verification (if installed).",
     )
     p_a2a_audit.add_argument(
+        "--jwks",
+        default="",
+        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
+    )
+    p_a2a_audit.add_argument(
         "--allow-unsigned",
         action="store_true",
         help="Allow unsigned AgentCards without flagging A2A_UNSIGNED_CARD.",
+    )
+    p_a2a_audit.add_argument(
+        "--allow-unverified-signature",
+        action="store_true",
+        help="Opt into structural-only JWS checks when no verification key is supplied.",
+    )
+    p_a2a_audit.add_argument(
+        "--strict-v1",
+        action="store_true",
+        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
     )
     p_a2a_audit.add_argument(
         "--webhook-url",
@@ -421,7 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_a2a_audit.add_argument(
         "--task-context",
         default="",
-        help="Optional path to JSON file with taskId/contextId/tenantId/clientId for A2A-05.",
+        help="Optional path to JSON file with taskId/contextId/tenant/clientId for A2A-05.",
     )
     p_a2a_audit.add_argument(
         "--now",
@@ -454,9 +475,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to PEM public key for asymmetric JWS verification.",
     )
     p_a2a_pin.add_argument(
+        "--jwks",
+        default="",
+        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
+    )
+    p_a2a_pin.add_argument(
         "--allow-unsigned",
         action="store_true",
         help="Allow pinning unsigned AgentCards cleanly.",
+    )
+    p_a2a_pin.add_argument(
+        "--allow-unverified-signature",
+        action="store_true",
+        help="Opt into structural-only JWS checks when no verification key is supplied.",
+    )
+    p_a2a_pin.add_argument(
+        "--strict-v1",
+        action="store_true",
+        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
     )
     p_a2a_pin.add_argument(
         "--force-write",
@@ -494,9 +530,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to PEM public key for asymmetric JWS verification.",
     )
     p_a2a_ver.add_argument(
+        "--jwks",
+        default="",
+        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
+    )
+    p_a2a_ver.add_argument(
         "--allow-unsigned",
         action="store_true",
         help="Allow unsigned AgentCards during verification (pin drift still fails).",
+    )
+    p_a2a_ver.add_argument(
+        "--allow-unverified-signature",
+        action="store_true",
+        help="Opt into structural-only JWS checks when no verification key is supplied.",
+    )
+    p_a2a_ver.add_argument(
+        "--strict-v1",
+        action="store_true",
+        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
     )
     p_a2a_ver.add_argument(
         "--now",
@@ -631,12 +682,15 @@ def _cmd_agent_card(args: argparse.Namespace) -> int:
         pay_to=args.pay_to,
         price_usdc=args.price_usdc,
         network=args.network,
+        legacy_v03=bool(getattr(args, "legacy_v03", False)),
     )
     print(json.dumps(card, indent=2, ensure_ascii=False))
     return EXIT_OK
 
 
-def _resolve_optional_a2a_keys(args: argparse.Namespace) -> tuple[str | None, str | None]:
+def _resolve_optional_a2a_keys(
+    args: argparse.Namespace,
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
     hmac_secret: str | None = None
     if getattr(args, "hmac_secret_env", ""):
         env_name = str(args.hmac_secret_env).strip()
@@ -647,7 +701,10 @@ def _resolve_optional_a2a_keys(args: argparse.Namespace) -> tuple[str | None, st
     pub_pem: str | None = None
     if getattr(args, "public_key", ""):
         pub_pem = Path(str(args.public_key)).read_text(encoding="utf-8")
-    return hmac_secret, pub_pem
+    jwks_obj: dict[str, Any] | None = None
+    if getattr(args, "jwks", ""):
+        jwks_obj = _load_json_object(str(args.jwks), "JWKS")
+    return hmac_secret, pub_pem, jwks_obj
 
 
 def _load_json_object(path_str: str, label: str) -> dict[str, Any]:
@@ -658,8 +715,9 @@ def _load_json_object(path_str: str, label: str) -> dict[str, Any]:
 
 
 def _cmd_a2a_audit(args: argparse.Namespace) -> int:
-    card = _load_json_object(args.input, "AgentCard")
-    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    raw_text = Path(args.input).read_text(encoding="utf-8")
+    card, parse_findings = parse_strict_agent_card_json(raw_text)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
     task_ctx = (
         _load_json_object(args.task_context, "TaskContext") if args.task_context else None
     )
@@ -667,10 +725,14 @@ def _cmd_a2a_audit(args: argparse.Namespace) -> int:
         card,
         hmac_secret=hmac_secret,
         public_key_pem=pub_pem,
+        jwks=jwks_obj,
         allow_unsigned=bool(args.allow_unsigned),
+        require_crypto_verification=not bool(args.allow_unverified_signature),
+        strict_v1=bool(args.strict_v1),
         now_epoch=args.now,
         webhook_urls=tuple(args.webhook_url or ()),
         task_context=task_ctx,
+        extra_findings=parse_findings,
     )
     payload = {
         "command": "a2a-audit",
@@ -692,14 +754,19 @@ def _cmd_a2a_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_a2a_pin(args: argparse.Namespace) -> int:
-    card = _load_json_object(args.input, "AgentCard")
-    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    raw_text = Path(args.input).read_text(encoding="utf-8")
+    card, parse_findings = parse_strict_agent_card_json(raw_text)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
     audit_rep = audit_agent_card(
         card,
         hmac_secret=hmac_secret,
         public_key_pem=pub_pem,
+        jwks=jwks_obj,
         allow_unsigned=bool(args.allow_unsigned),
+        require_crypto_verification=not bool(args.allow_unverified_signature),
+        strict_v1=bool(args.strict_v1),
         now_epoch=args.now,
+        extra_findings=parse_findings,
     )
     rec = pin_agent_card(card)
     write_lockfile = audit_rep.passed or bool(args.force_write)
@@ -737,18 +804,38 @@ def _cmd_a2a_pin(args: argparse.Namespace) -> int:
 
 
 def _cmd_a2a_verify(args: argparse.Namespace) -> int:
-    card = _load_json_object(args.input, "AgentCard")
+    raw_text = Path(args.input).read_text(encoding="utf-8")
+    card, parse_findings = parse_strict_agent_card_json(raw_text)
     records = load_agent_card_lockfile(args.lockfile)
     pinned = select_pinned_card_record(records, card)
-    hmac_secret, pub_pem = _resolve_optional_a2a_keys(args)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
     report = verify_agent_card_pin(
         card,
         pinned,
         hmac_secret=hmac_secret,
         public_key_pem=pub_pem,
+        jwks=jwks_obj,
         allow_unsigned=bool(args.allow_unsigned),
+        require_crypto_verification=not bool(args.allow_unverified_signature),
+        strict_v1=bool(args.strict_v1),
         now_epoch=args.now,
     )
+    if parse_findings:
+        combined = tuple(parse_findings) + report.findings
+        from .a2a_guard import A2ACardVerifyReport, _decision_from_findings
+
+        report = A2ACardVerifyReport(
+            matched=report.matched,
+            passed=False,
+            decision=_decision_from_findings(combined),
+            agent_name=report.agent_name,
+            pinned_digest=report.pinned_digest,
+            current_digest=report.current_digest,
+            changed_fields=report.changed_fields,
+            field_diffs=report.field_diffs,
+            findings=combined,
+            reason=f"{report.reason}; raw JSON smuggling finding(s) detected",
+        )
     payload = {
         "command": "a2a-verify",
         "input": str(Path(args.input)),

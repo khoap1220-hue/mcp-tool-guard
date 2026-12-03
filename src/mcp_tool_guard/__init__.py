@@ -14,6 +14,8 @@ from .a2a_guard import (
     A2A_LOCKFILE_SCHEMA_VERSION,
     A2A_PINNED_CRITICAL_FIELDS,
     ALLOWED_JWS_ALGORITHMS,
+    DANGEROUS_PART_MEDIA_TYPES,
+    VALID_CORE_PROTOCOL_BINDINGS,
     A2ACardAuditReport,
     A2ACardPinRecord,
     A2ACardVerifyReport,
@@ -22,14 +24,17 @@ from .a2a_guard import (
     A2ASeverity,
     JWSSignatureCheck,
     audit_a2a_delegation,
+    audit_a2a_parts,
     audit_a2a_task_context,
     audit_agent_card,
+    audit_agent_card_json,
     canonical_agent_card_payload,
     check_url_ssrf_and_tls,
     compute_agent_card_digest,
     jcs_canonicalize_bytes,
     jcs_canonicalize_str,
     load_agent_card_lockfile,
+    parse_strict_agent_card_json,
     pin_agent_card,
     save_agent_card_lockfile,
     select_pinned_card_record,
@@ -103,7 +108,7 @@ from .toolbox_audit import (
 )
 from .typosquat import check_server_typosquat, server_skeleton
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "A2A_LOCKFILE_SCHEMA_VERSION",
@@ -111,11 +116,13 @@ __all__ = [
     "ALLOWED_JWS_ALGORITHMS",
     "BASE_MAINNET_NETWORK",
     "BASE_MAINNET_USDC_ASSET",
+    "DANGEROUS_PART_MEDIA_TYPES",
     "GENESIS_GRANT_DIGEST",
     "LOCKFILE_SCHEMA_VERSION",
     "NAMED_MCP_METHODS",
     "RESTRICTIVE_ANNOTATION_HINTS",
     "USDC_DECIMALS",
+    "VALID_CORE_PROTOCOL_BINDINGS",
     "A2ACardAuditReport",
     "A2ACardPinRecord",
     "A2ACardVerifyReport",
@@ -148,8 +155,10 @@ __all__ = [
     "apply_annotation_policy",
     "attenuate_grant",
     "audit_a2a_delegation",
+    "audit_a2a_parts",
     "audit_a2a_task_context",
     "audit_agent_card",
+    "audit_agent_card_json",
     "audit_mcp_toolbox_yaml",
     "build_agent_card",
     "build_x402_payment_required",
@@ -174,6 +183,7 @@ __all__ = [
     "mint_root_grant",
     "normalize_confusables",
     "normalize_prose_whitespace",
+    "parse_strict_agent_card_json",
     "parse_tools_list_payload",
     "pin_agent_card",
     "save_agent_card_lockfile",
