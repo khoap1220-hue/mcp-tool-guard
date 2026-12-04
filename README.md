@@ -22,15 +22,15 @@
 
 ## 0.3-Second Prebuilt Wheel & 1-Click `.mcpb` Install (`No Git Clone Needed`)
 
-Run directly from the signed `v0.7.0` prebuilt wheel (`dependencies = []`, zero transitive supply-chain surface) or install the 1-click [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp-tool-guard.mcpb) desktop bundle in Claude Desktop:
+Run directly from the signed `v0.7.0` prebuilt wheel (`dependencies = []`, zero transitive supply-chain surface) or install the 1-click [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp-tool-guard.mcpb) desktop bundle in Claude Desktop:
 
 ```bash
 # Instant one-shot live A2A v1.0.1 AgentCard + Ed25519 JWKS audit via uvx
-uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp_tool_guard-0.7.0-py3-none-any.whl \
+uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.7.0-py3-none-any.whl \
   a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1
 
 # Or install into any Python 3.10+ virtualenv / CI image in <0.5s
-pip install https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp_tool_guard-0.7.0-py3-none-any.whl
+pip install https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.7.0-py3-none-any.whl
 ```
 
 > *Note: `HS256`, RFC 8785 JCS canonicalization, cross-SDK JCS divergence checks, SSRF-pinned HTTPS fetching, 5-layer prompt-injection scanning, 11-CVE multi-language SCA, monotonic A2A->MCP attenuation, AP2/x402 mandate checks, SARIF v2.1.0, and the `stdio` MCP server run on 100% Python stdlib. For asymmetric `EdDSA` / `ES25519` / `ES256` / `PS256` JWS cryptographic verification, pass `--with cryptography` to `uvx`.*
@@ -40,7 +40,7 @@ pip install https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0
 ## 1-Click `.mcpb` Bundle & IDE MCP Server Config (`Claude Desktop`, `Claude Code`, `Cursor`, `Windsurf`, `VS Code`)
 
 Registered on the **Official Anthropic MCP Registry** as `io.github.khoap1220-hue/mcp-tool-guard` (`v0.7.0`):
-- **Claude Desktop (`.mcpb` 1-Click Install):** Download [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp-tool-guard.mcpb) (`${__dirname}` external-`cwd`-safe launcher, `256x256` icon, `<200ms` zero-dep boot) and open in Claude Desktop.
+- **Claude Desktop (`.mcpb` 1-Click Install):** Download [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp-tool-guard.mcpb) (`${__dirname}` external-`cwd`-safe launcher, `256x256` icon, `<200ms` zero-dep boot) and open in Claude Desktop.
 - **IDE JSON Config (`.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
 
 ```json
@@ -50,7 +50,7 @@ Registered on the **Official Anthropic MCP Registry** as `io.github.khoap1220-hu
       "command": "uvx",
       "args": [
         "--from",
-        "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp_tool_guard-0.7.0-py3-none-any.whl",
+        "https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.7.0-py3-none-any.whl",
         "mcp-tool-guard-server"
       ]
     }
