@@ -654,7 +654,7 @@ def check_cross_sdk_jcs_divergence(card: Mapping[str, Any]) -> list[A2AFinding]:
                         "Cross-SDK RFC 8785 JCS canonicalization divergence (a2aproject/A2A#2122): "
                         f"optional capabilities boolean(s) {missing_bools} omitted or non-boolean; "
                         "explicitly set streaming, pushNotifications, and extendedAgentCard to "
-                        "true/false so ProtoJSON and raw-JSON JCS verifiers produce identical bytes."
+                        "true/false so ProtoJSON and raw-JSON JCS verifiers match."
                     ),
                 )
             )
@@ -3661,7 +3661,7 @@ def _effective_origin(url: str) -> tuple[str, str, int]:
 
 
 def normalize_well_known_agent_card_url(url_or_origin: str) -> str:
-    """Normalize an HTTPS origin (e.g. ``https://khoaphan.dev``) to ``/.well-known/agent-card.json``."""
+    """Normalize an HTTPS origin (e.g. ``https://khoaphan.dev``) to ``/.well-known/...``."""
     raw = url_or_origin.strip()
     parsed = urlparse(raw)
     if (parsed.scheme or "").lower() != "https" or not parsed.hostname:
@@ -3781,13 +3781,16 @@ def fetch_ssrf_safe_https_text(
                 location = resp.getheader("Location") or ""
                 resp.read(1024)
                 if not location.strip():
-                    raise ValueError(f"HTTP {status} redirect missing Location header from {current_url!r}")
+                    raise ValueError(
+                        f"HTTP {status} redirect missing Location header from {current_url!r}"
+                    )
                 next_url = urljoin(current_url, location.strip())
                 next_findings = check_url_ssrf_and_tls(next_url, field_name="redirect_url")
                 if next_findings:
                     nf0 = next_findings[0]
                     raise SSRFBlockedError(
-                        f"Redirect blocked ({nf0.code}) from {current_url!r} -> {next_url!r}: {nf0.detail}"
+                        f"Redirect blocked ({nf0.code}) from {current_url!r} -> "
+                        f"{next_url!r}: {nf0.detail}"
                     )
                 next_origin = _effective_origin(next_url)
                 if next_origin != initial_origin:
@@ -3805,7 +3808,7 @@ def fetch_ssrf_safe_https_text(
             body = resp.read(max_bytes + 1)
             if len(body) > max_bytes:
                 raise ValueError(
-                    f"Response from {current_url!r} exceeds maximum allowed size ({max_bytes} bytes)"
+                    f"Response from {current_url!r} exceeds max size ({max_bytes} bytes)"
                 )
             return body.decode("utf-8")
         finally:

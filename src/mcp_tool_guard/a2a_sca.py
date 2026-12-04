@@ -6,7 +6,7 @@ package coordinates, and detects `A2A v0.3 <-> v1.0` framework split-brain hazar
 
 Supported manifest and lockfile formats (Python 3.10+ stdlib only):
 - Python: ``uv.lock``, ``poetry.lock``, ``requirements*.txt``, ``pyproject.toml``
-- JavaScript/TypeScript: ``package-lock.json`` (v1/v2/v3 + npm aliases), ``pnpm-lock.yaml``, ``package.json``
+- JS/TS: ``package-lock.json`` (v1/v2/v3 + aliases), ``pnpm-lock.yaml``, ``package.json``
 - Go: ``go.mod`` (single & block ``require`` + ``replace`` directives)
 - Rust: ``Cargo.lock``
 - Java: ``pom.xml`` (with ``<properties>${...}</properties>`` interpolation & XXE/DOCTYPE rejection)
@@ -322,7 +322,7 @@ class ScannedDependency:
 
 @dataclass(frozen=True)
 class A2ASCAReport:
-    """Result of scanning manifests/lockfiles for A2A SDK CVEs & v0.3/v1.0 split-brain (`A2A-08`)."""
+    """Result of scanning manifests/lockfiles for A2A SDK CVEs & split-brain (`A2A-08`)."""
 
     passed: bool
     decision: PolicyDecision
@@ -1129,7 +1129,9 @@ def _parse_pom_xml(text: str, *, source_file: str) -> list[ScannedDependency]:
     return deps
 
 
-def parse_manifest_file(path: str | Path, *, display_path: str | None = None) -> list[ScannedDependency]:
+def parse_manifest_file(
+    path: str | Path, *, display_path: str | None = None
+) -> list[ScannedDependency]:
     """Parse a supported lockfile or package manifest into normalized dependency records."""
     p = Path(path)
     name = p.name
@@ -1258,7 +1260,7 @@ def scan_a2a_lockfiles(
     agent_card_path: str | Path | None = None,
     base_dir: str | Path | None = None,
 ) -> A2ASCAReport:
-    """Scan lockfiles and manifests for vulnerable A2A SDKs & `v0.3`/`v1.0` split-brain (`A2A-08`)."""
+    """Scan lockfiles/manifests for vulnerable A2A SDKs & `v0.3`/`v1.0` split-brain (`A2A-08`)."""
     base = Path(base_dir).resolve() if base_dir is not None else None
     manifest_paths: list[Path] = []
 

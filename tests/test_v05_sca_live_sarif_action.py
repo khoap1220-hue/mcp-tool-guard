@@ -206,7 +206,8 @@ def test_sca_npm_package_lock_aliases_and_pnpm_lock(tmp_path: Path) -> None:
     pnpm_dir = tmp_path / "pnpm_app"
     pnpm_dir.mkdir()
     (pnpm_dir / "pnpm-lock.yaml").write_text(
-        "lockfileVersion: '9.0'\npackages:\n  '@a2a-js/sdk@1.1.0':\n    resolution: {integrity: sha512-x}\n",
+        "lockfileVersion: '9.0'\npackages:\n"
+        "  '@a2a-js/sdk@1.1.0':\n    resolution: {integrity: sha512-x}\n",
         encoding="utf-8",
     )
     assert any(f.code == "CVE-2026-118128" for f in scan_a2a_lockfiles(pnpm_dir).findings)
@@ -214,7 +215,8 @@ def test_sca_npm_package_lock_aliases_and_pnpm_lock(tmp_path: Path) -> None:
     pnpm_fixed = tmp_path / "pnpm_fixed"
     pnpm_fixed.mkdir()
     (pnpm_fixed / "pnpm-lock.yaml").write_text(
-        "lockfileVersion: '9.0'\npackages:\n  '@a2a-js/sdk@1.3.0':\n    resolution: {integrity: sha512-y}\n",
+        "lockfileVersion: '9.0'\npackages:\n"
+        "  '@a2a-js/sdk@1.3.0':\n    resolution: {integrity: sha512-y}\n",
         encoding="utf-8",
     )
     assert scan_a2a_lockfiles(pnpm_fixed).passed is True
@@ -343,7 +345,7 @@ def test_jcs_divergence_clean_card_passes_zero_findings() -> None:
     assert rep.jcs_divergent is False
 
 
-def test_jcs_divergence_catches_empty_extensions_empty_scopes_omitted_bools_and_unknown_key() -> None:
+def test_jcs_divergence_catches_empty_ext_scopes_omitted_bools_and_unknown_key() -> None:
     # (a) Empty extensions: []
     c_ext = _valid_v1_card(
         capabilities={
@@ -468,12 +470,16 @@ def test_fetch_ssrf_safe_same_origin_redirect_ok_and_cross_origin_302_blocked(
 ) -> None:
     import mcp_tool_guard.a2a_guard as ag
 
-    monkeypatch.setattr(ag, "resolve_and_verify_public_ips", lambda host, port=443: ["93.184.216.34"])
+    monkeypatch.setattr(
+        ag, "resolve_and_verify_public_ips", lambda host, port=443: ["93.184.216.34"]
+    )
 
     responses: list[_FakeHTTPResponse] = []
 
     class _DummyPinnedConn:
-        def __init__(self, sni_host: str, *, pinned_ip: str, port: int = 443, timeout: float = 10.0) -> None:
+        def __init__(
+            self, sni_host: str, *, pinned_ip: str, port: int = 443, timeout: float = 10.0
+        ) -> None:
             self.sni_host = sni_host
             self.pinned_ip = pinned_ip
 
@@ -507,8 +513,10 @@ def test_fetch_ssrf_safe_same_origin_redirect_ok_and_cross_origin_302_blocked(
 
     # 3. Oversized response body blocked
     responses.append(_FakeHTTPResponse(200, b"A" * 200))
-    with pytest.raises(ValueError, match="exceeds maximum allowed size"):
-        fetch_ssrf_safe_https_text("https://agent.acme.example/.well-known/agent-card.json", max_bytes=64)
+    with pytest.raises(ValueError, match="exceeds max size"):
+        fetch_ssrf_safe_https_text(
+            "https://agent.acme.example/.well-known/agent-card.json", max_bytes=64
+        )
 
 
 def test_audit_live_agent_card_and_a2a_card_guard_cli_mocked_https(

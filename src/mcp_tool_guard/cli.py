@@ -560,7 +560,7 @@ def _register_a2a_verify_parser(
     p_a2a_ver = sub.add_parser(
         name,
         aliases=list(aliases),
-        help="Verify a local or live HTTPS AgentCard against a pinned JCS lockfile (exit 2 on drift).",
+        help="Verify a local or live HTTPS AgentCard against a pinned JCS lockfile.",
     )
     p_a2a_ver.add_argument("input", help="Path to AgentCard JSON file or live HTTPS origin/URL.")
     p_a2a_ver.add_argument(
@@ -667,7 +667,9 @@ def _register_ci_audit_parser(
     p_ci.add_argument("--auto-jwks", action="store_true", help="Auto-fetch /.well-known/jwks.json.")
     p_ci.add_argument("--allow-unsigned", action="store_true", help="Allow unsigned AgentCards.")
     p_ci.add_argument("--strict-v1", action="store_true", help="Enforce strict A2A v1.0 checks.")
-    p_ci.add_argument("--mcp-config", default="", help="Optional MCP tools/list JSON or tools.yaml.")
+    p_ci.add_argument(
+        "--mcp-config", default="", help="Optional MCP tools/list JSON or tools.yaml."
+    )
     p_ci.add_argument(
         "--scan-lockfiles",
         default="",
@@ -693,7 +695,7 @@ def _register_ci_audit_parser(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-tool-guard",
-        description="Pin, verify, and audit MCP tools/list, A2A v1.0 AgentCards, and SDK lockfiles.",
+        description="Pin, verify, and audit MCP tools/list, A2A v1.0 AgentCards, and lockfiles.",
     )
     parser.add_argument(
         "-V", "--version", action="version", version=f"%(prog)s {CLI_VERSION}"

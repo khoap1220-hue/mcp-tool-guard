@@ -121,7 +121,7 @@ def a2a_findings_to_sarif_issues(
     raw_text: str = "",
     line_overrides: Mapping[int, int] | None = None,
 ) -> list[SarifIssue]:
-    """Convert ``A2AFinding`` items (card audit, verify, delegation, or SCA) into ``SarifIssue``s."""
+    """Convert ``A2AFinding`` items (card audit, verify, delegation, or SCA) to ``SarifIssue``s."""
     issues: list[SarifIssue] = []
     for idx, f in enumerate(findings):
         artifact_uri = default_artifact_uri
@@ -270,7 +270,9 @@ def render_github_step_summary(
 ) -> str:
     """Render a concise GitHub Actions ``$GITHUB_STEP_SUMMARY`` Markdown scorecard."""
     all_passed = all(c.passed for c in checks) and len(issues) == 0
-    overall_badge = "PASSED (0 findings)" if all_passed else f"ACTION REQUIRED ({len(issues)} finding(s))"
+    overall_badge = (
+        "PASSED (0 findings)" if all_passed else f"ACTION REQUIRED ({len(issues)} finding(s))"
+    )
 
     lines: list[str] = [
         f"## MCP & A2A v1.0 Security Guard (`v{tool_version}`) — {overall_badge}",
@@ -311,7 +313,8 @@ def render_github_step_summary(
                 f"| {_escape_md_cell(item.message)} |"
             )
         if len(issues) > 50:
-            lines.append(f"| INFO | - | - | - | +{len(issues) - 50} additional finding(s) in SARIF |")
+            extra = len(issues) - 50
+            lines.append(f"| INFO | - | - | - | +{extra} additional finding(s) in SARIF |")
 
     lines.extend(
         [
