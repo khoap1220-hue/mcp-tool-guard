@@ -2,6 +2,23 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [0.6.0] - 2026-12-04
+
+### Added
+- **Zero-Dependency JSON-RPC 2.0 `stdio` MCP Server (`src/mcp_tool_guard/mcp_server.py`):**
+  - Added built-in `stdio` MCP server (`mcp-tool-guard serve`, `mcp-tool-guard-server`, and `python -m mcp_tool_guard.mcp_server`) with `0` external runtime dependencies (`dependencies = []`), negotiating MCP protocol versions `2025-03-26` and `2024-11-05`.
+  - Exposes **6 strictly read-only security tools** (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`):
+    1. `guard_scan_mcp_tools` — 5-layer tool-poisoning, stealth Unicode smuggling, and typosquat scan on `tools.json` or inline JSON.
+    2. `guard_verify_mcp_pins` — Canonical SHA-256 rug-pull and `readOnlyHint -> destructiveHint` annotation-loosening drift verification.
+    3. `a2a_audit_agent_card` — Local or SSRF-pinned live HTTPS `AgentCard` + optional `--auto-jwks` EdDSA/ES256/HS256 and `--strict-v1` audit.
+    4. `a2a_check_jcs_divergence` — Cross-SDK RFC 8785 JCS canonicalization divergence detector (`a2aproject/A2A#2122`, `a2a-js#627`, `a2a-go#445`).
+    5. `a2a_scan_lockfiles_sca` — 11-CVE multi-language A2A SDK vulnerability & `v0.3 <-> v1.0` framework split-brain scanner across 9 manifest/lockfile formats.
+    6. `guard_audit_mcp_toolbox` — Google `mcp-toolbox` YAML auditor for SQL template interpolation, unauthenticated DDL/DML, prompt poisoning, and OS shell exposure (`DANGEROUS_SHELL_EXPOSURE`).
+- **Official Anthropic MCP Registry (`io.github.khoap1220-hue/mcp-tool-guard`), Glama & Prebuilt Wheel/MCPB Release:**
+  - Added `server.json`, `glama.json`, `.github/workflows/publish-mcp.yml` (GitHub OIDC `mcp-publisher`), and prebuilt `.whl`, `.tar.gz`, and `.mcpb` release artifacts for 0.3-second `uvx` / `pip` installation without cloning git history.
+- **GitHub Marketplace Blue Shield Branding & Visual Documentation:**
+  - Updated `action.yml` branding (`icon: "shield"`, `color: "blue"`), added self-contained `assets/hero-banner.svg` and `assets/terminal-demo.svg`, and added IDE `mcpServers` configs plus an objective feature comparison matrix in `README.md`.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

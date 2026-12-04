@@ -109,7 +109,7 @@ def _clean_signed_card(**overrides: Any) -> dict[str, Any]:
 
 
 def test_version_is_0_5_0() -> None:
-    assert __version__ == "0.5.0"
+    assert __version__ == "0.6.0"
 
 
 # ─── 1. RFC 8785 JCS Canonical JSON Serialization ────────────────────────────

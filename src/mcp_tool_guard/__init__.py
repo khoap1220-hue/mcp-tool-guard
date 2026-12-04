@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from .a2a_attenuation import (
     GENESIS_GRANT_DIGEST,
     AttenuationVerificationResult,
@@ -137,7 +139,34 @@ from .toolbox_audit import (
 )
 from .typosquat import check_server_typosquat, server_skeleton
 
-__version__ = "0.5.0"
+if TYPE_CHECKING:
+    from .mcp_server import (
+        DEFAULT_PROTOCOL_VERSION,
+        MCP_SECURITY_TOOLS,
+        SUPPORTED_PROTOCOL_VERSIONS,
+        MCPStdioServer,
+        run_mcp_stdio_server,
+    )
+
+__version__ = "0.6.0"
+
+_LAZY_MCP_SERVER_EXPORTS: frozenset[str] = frozenset(
+    {
+        "DEFAULT_PROTOCOL_VERSION",
+        "MCP_SECURITY_TOOLS",
+        "SUPPORTED_PROTOCOL_VERSIONS",
+        "MCPStdioServer",
+        "run_mcp_stdio_server",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_MCP_SERVER_EXPORTS:
+        from . import mcp_server
+
+        return getattr(mcp_server, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "A2A_LOCKFILE_SCHEMA_VERSION",
@@ -148,12 +177,15 @@ __all__ = [
     "BASE_MAINNET_USDC_ASSET",
     "DANGEROUS_PART_MEDIA_TYPES",
     "DEFAULT_HELP_URI",
+    "DEFAULT_PROTOCOL_VERSION",
     "GENESIS_GRANT_DIGEST",
     "LOCKFILE_SCHEMA_VERSION",
+    "MCP_SECURITY_TOOLS",
     "NAMED_MCP_METHODS",
     "RESTRICTIVE_ANNOTATION_HINTS",
     "SARIF_SCHEMA_URL",
     "SARIF_VERSION",
+    "SUPPORTED_PROTOCOL_VERSIONS",
     "USDC_DECIMALS",
     "VALID_CORE_PROTOCOL_BINDINGS",
     "A2AAdvisory",
@@ -173,6 +205,7 @@ __all__ = [
     "DriftSeverity",
     "InjectionResult",
     "JWSSignatureCheck",
+    "MCPStdioServer",
     "MCPToolDefinition",
     "MCPToolGuard",
     "PinRecord",
@@ -237,6 +270,7 @@ __all__ = [
     "pin_agent_card",
     "render_github_step_summary",
     "resolve_and_verify_public_ips",
+    "run_mcp_stdio_server",
     "save_agent_card_lockfile",
     "scan_a2a_lockfiles",
     "scan_mcp_app_metadata",

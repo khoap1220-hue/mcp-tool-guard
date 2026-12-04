@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.khoap1220-hue/mcp-tool-guard",
+  "title": "MCP & A2A v1.0 Security Guard",
+  "description": "Zero-dep MCP & A2A v1.0 security server: 5-layer scan, pin drift, JCS/JWKS & 11-CVE lockfile SCA.",
+  "version": "0.6.0",
+  "websiteUrl": "https://khoaphan.dev/mcp/?ref=mcp-registry-mcp-tool-guard",
+  "repository": {
+    "url": "https://github.com/khoap1220-hue/mcp-tool-guard",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.6.0/mcp-tool-guard.mcpb",
+      "fileSha256": "befcffa828309ba099b025752e9ff319c2c75a0fe88ed200a03dfd99c51e1ff0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

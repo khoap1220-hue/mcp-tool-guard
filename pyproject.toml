@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.5.0"
-description = "Zero-dependency MCP & A2A v1.0 security guardrails (`mcp-tool-guard` + `a2a-card-guard`): live Well-Known JCS/JWS auditing, cross-SDK JCS divergence check, 11-CVE multi-language A2A SDK lockfile scanner, SARIF v2.1.0, AP2/x402 payee guard, Stateless MCP 2026-07-28, and 5-layer tool-poisoning scan."
+version = "0.6.0"
+description = "Zero-dependency MCP & A2A v1.0 security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): built-in 6-tool stdio MCP server, live Well-Known JCS/JWS auditing, cross-SDK JCS divergence check, 11-CVE multi-language A2A SDK lockfile scanner, SARIF v2.1.0, AP2/x402 payee guard, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -53,6 +53,7 @@ dev = [
 [project.scripts]
 mcp-tool-guard = "mcp_tool_guard.cli:main"
 a2a-card-guard = "mcp_tool_guard.cli:main_a2a"
+mcp-tool-guard-server = "mcp_tool_guard.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/khoap1220-hue/mcp-tool-guard"
@@ -64,6 +65,7 @@ Documentation = "https://khoaphan.dev/mcp/"
 where = ["src"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q"
 

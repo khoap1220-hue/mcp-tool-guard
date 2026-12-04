@@ -6,7 +6,7 @@ description: >-
 
 branding:
   icon: "shield"
-  color: "green"
+  color: "blue"
 
 inputs:
   agent-card:

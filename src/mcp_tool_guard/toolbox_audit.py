@@ -25,6 +25,17 @@ _MUTATING_SQL_RE = re.compile(
 )
 _UNBOUNDED_SELECT_RE = re.compile(r"\bSELECT\s+\*\s+FROM\b", re.IGNORECASE)
 _HAS_LIMIT_RE = re.compile(r"\bLIMIT\b|\bFETCH\s+FIRST\b|\bTOP\s+\d+", re.IGNORECASE)
+_SHELL_KIND_RE = re.compile(
+    r"^(?:shell|bash|sh|zsh|exec|command|subprocess|powershell|cmd)(?:[-_].*)?$",
+    re.IGNORECASE,
+)
+_SQL_SHELL_EXEC_RE = re.compile(
+    r"\b(?:COPY\s+.+\s+(?:FROM|TO)\s+PROGRAM|xp_cmdshell|sp_oacreate|sys_exec|sys_eval)\b"
+    r"|(?:^|\s)\\!\s+\S"
+    r"|\b(?:bash|sh|zsh)\s+-c\b"
+    r"|\b(?:powershell(?:\.exe)?|cmd\.exe)\s+(?:/c|-Command|-EncodedCommand)\b",
+    re.IGNORECASE,
+)
 
 # Dangerous URI / inline script vectors in MCP Apps UI payloads
 _DANGEROUS_URI_RE = re.compile(r"^\s*(?:javascript|vbscript|data\s*:\s*text/html)\s*:", re.I)
@@ -271,7 +282,39 @@ def audit_mcp_toolbox_yaml(yaml_text: str) -> ToolboxAuditReport:
                     )
                 )
 
-        # 4. Unbounded SELECT * advisory
+        # 4. Dangerous shell / OS command execution exposure in toolbox YAML
+        kind_val = str(cfg.get("kind", "") or "").strip()
+        cmd_val = str(cfg.get("command", "") or cfg.get("shell", "") or cfg.get("script", "") or "")
+        if _SHELL_KIND_RE.match(kind_val) or cmd_val.strip():
+            findings.append(
+                ToolboxFinding(
+                    severity="HIGH",
+                    code="DANGEROUS_SHELL_EXPOSURE",
+                    tool_name=tool_name,
+                    field="command" if cmd_val.strip() else "kind",
+                    detail=(
+                        f"Toolbox definition exposes direct OS shell execution "
+                        f"(kind={kind_val or 'n/a'!r})."
+                    ),
+                )
+            )
+        else:
+            sql_shell_match = _SQL_SHELL_EXEC_RE.search(statement)
+            if sql_shell_match:
+                findings.append(
+                    ToolboxFinding(
+                        severity="HIGH",
+                        code="DANGEROUS_SHELL_EXPOSURE",
+                        tool_name=tool_name,
+                        field="statement",
+                        detail=(
+                            f"SQL statement invokes OS command execution primitive "
+                            f"({sql_shell_match.group(0).strip()!r})."
+                        ),
+                    )
+                )
+
+        # 5. Unbounded SELECT * advisory
         if _UNBOUNDED_SELECT_RE.search(statement) and not _HAS_LIMIT_RE.search(statement):
             findings.append(
                 ToolboxFinding(

@@ -48,7 +48,7 @@ from .stateless import verify_stateless_request_headers
 from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
 
-CLI_VERSION = "0.5.0"
+CLI_VERSION = "0.6.0"
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -827,6 +827,12 @@ def build_parser() -> argparse.ArgumentParser:
     _register_a2a_sca_parser(sub, "a2a-sca")
     _register_ci_audit_parser(sub)
 
+    p_serve = sub.add_parser(
+        "serve",
+        help="Run the zero-dependency JSON-RPC 2.0 stdio MCP security server (6 read-only tools).",
+    )
+    p_serve.set_defaults(func=_cmd_serve)
+
     return parser
 
 
@@ -1573,6 +1579,12 @@ def _cmd_ci_audit(args: argparse.Namespace) -> int:
                 )
 
     return EXIT_OK if (overall_passed or not fail_on_findings) else exit_code
+
+
+def _cmd_serve(_args: argparse.Namespace) -> int:
+    from .mcp_server import run_mcp_stdio_server
+
+    return run_mcp_stdio_server()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 240" width="920" height="240" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">mcp-tool-guard &amp; a2a-card-guard v0.6.0</title>
+  <desc id="heroDesc">Zero-dependency MCP and A2A v1.0 security guardrails, 11-CVE multi-language SCA, RFC 8785 JCS verifier, SARIF GitHub Action, and Official MCP Server.</desc>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1014" />
+      <stop offset="55%" stop-color="#0D1117" />
+      <stop offset="100%" stop-color="#0B131E" />
+    </linearGradient>
+    <linearGradient id="shieldLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+    <linearGradient id="shieldRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E40AF" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.95" />
+      <stop offset="60%" stop-color="#22C55E" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.0" />
+    </linearGradient>
+    <pattern id="isoGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.55" />
+    </pattern>
+  </defs>
+
+  <!-- Outer Obsidian Frame -->
+  <rect x="1" y="1" width="918" height="238" rx="14" fill="url(#bgGrad)" stroke="#212936" stroke-width="1.5" />
+  <rect x="2" y="2" width="916" height="236" rx="13" fill="url(#isoGrid)" />
+
+  <!-- Subtle Radial Glow Behind Isometric Shield -->
+  <circle cx="116" cy="120" r="84" fill="#1D4ED8" fill-opacity="0.14" />
+  <circle cx="116" cy="120" r="56" fill="#38BDF8" fill-opacity="0.10" />
+
+  <!-- Isometric Multi-Layer Security Shield Geometry -->
+  <g transform="translate(46, 36)">
+    <!-- Outer Hexagonal Isometric Wireframe -->
+    <polygon points="70,6 132,38 132,106 70,158 8,106 8,38" fill="#0D1522" stroke="#334155" stroke-width="1.4" />
+    <!-- Left Facet -->
+    <polygon points="70,16 70,146 18,100 18,44" fill="url(#shieldLeft)" fill-opacity="0.9" />
+    <!-- Right Facet -->
+    <polygon points="70,16 122,44 122,100 70,146" fill="url(#shieldRight)" fill-opacity="0.95" />
+    <!-- Isometric Bevel Highlight -->
+    <polygon points="70,16 122,44 70,68 18,44" fill="#7DD3FC" fill-opacity="0.18" />
+    <line x1="70" y1="16" x2="70" y2="146" stroke="#93C5FD" stroke-width="1.2" stroke-opacity="0.55" />
+    <polygon points="70,16 122,44 122,100 70,146 18,100 18,44" fill="none" stroke="#60A5FA" stroke-width="1.5" />
+
+    <!-- Inner Cryptographic Checkmark Core -->
+    <polygon points="70,44 98,59 98,90 70,116 42,90 42,59" fill="#0B1014" fill-opacity="0.82" stroke="#38BDF8" stroke-width="1.2" />
+    <path d="M 56 79 L 66 89 L 86 67" fill="none" stroke="#4ADE80" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- Orbiting Pin Nodes -->
+    <circle cx="18" cy="44" r="3.2" fill="#38BDF8" />
+    <circle cx="122" cy="44" r="3.2" fill="#38BDF8" />
+    <circle cx="70" cy="146" r="3.5" fill="#4ADE80" />
+  </g>
+
+  <!-- Top Pill Badges -->
+  <g transform="translate(214, 34)">
+    <!-- Featured in awesome-a2a pill -->
+    <rect x="0" y="0" width="194" height="25" rx="12.5" fill="#0F291E" stroke="#22C55E" stroke-width="1" stroke-opacity="0.65" />
+    <circle cx="15" cy="12.5" r="4" fill="#4ADE80" />
+    <text x="26" y="16.5" fill="#86EFAC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600">Featured in awesome-a2a</text>
+
+    <!-- Official MCP Server #7 pill -->
+    <rect x="206" y="0" width="234" height="25" rx="12.5" fill="#0F1F38" stroke="#38BDF8" stroke-width="1" stroke-opacity="0.6" />
+    <text x="220" y="16.5" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600">MCP Registry • Pure Python 3.10+</text>
+
+    <!-- Release Tag pill -->
+    <rect x="452" y="0" width="76" height="25" rx="12.5" fill="#161B22" stroke="#475569" stroke-width="1" />
+    <text x="468" y="16.5" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">v0.6.0</text>
+  </g>
+
+  <!-- Main Engineering Title -->
+  <text x="214" y="104" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.4">
+    mcp-tool-guard &amp; a2a-card-guard <tspan fill="#38BDF8" font-size="24" font-weight="700">v0.6.0</tspan>
+  </text>
+
+  <!-- Accent Divider -->
+  <rect x="214" y="118" width="664" height="2" rx="1" fill="url(#accentLine)" />
+
+  <!-- Core Value Proposition Line -->
+  <text x="214" y="148" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.6" font-weight="600">
+    0 Runtime Deps • 11-CVE Multi-Lang SCA • RFC 8785 JCS Verifier • SARIF Action • Official MCP Server
+  </text>
+
+  <!-- Bottom Capability Chips -->
+  <g transform="translate(214, 172)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2">
+    <rect x="0" y="0" width="154" height="28" rx="6" fill="#161B22" stroke="#30363D" stroke-width="1" />
+    <text x="12" y="18" fill="#93C5FD">SHA-256 Pinning</text>
+
+    <rect x="164" y="0" width="166" height="28" rx="6" fill="#161B22" stroke="#30363D" stroke-width="1" />
+    <text x="176" y="18" fill="#86EFAC">A2A v1.0 JWS/JWKS</text>
+
+    <rect x="340" y="0" width="158" height="28" rx="6" fill="#161B22" stroke="#30363D" stroke-width="1" />
+    <text x="352" y="18" fill="#FCD34D">5-Layer Injection</text>
+
+    <rect x="508" y="0" width="168" height="28" rx="6" fill="#161B22" stroke="#30363D" stroke-width="1" />
+    <text x="520" y="18" fill="#C4B5FD">6 Read-Only Tools</text>
+  </g>
+</svg>

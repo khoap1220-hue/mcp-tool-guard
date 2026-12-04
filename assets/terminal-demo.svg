@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 360" width="880" height="360" role="img" aria-labelledby="termTitle termDesc">
+  <title id="termTitle">mcp-tool-guard &amp; a2a-card-guard v0.6.0 Live Terminal Demo</title>
+  <desc id="termDesc">Animated terminal demonstrating live A2A v1.0 EdDSA JWKS verification, 11-CVE multi-language SCA lockfile scanning, and the zero-dependency MCP stdio server.</desc>
+  <style>
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+    }
+    .step1 { animation: reveal1 9s ease-out infinite; }
+    .out1  { animation: revealOut1 9s ease-out infinite; }
+    .step2 { animation: reveal2 9s ease-out infinite; }
+    .out2  { animation: revealOut2 9s ease-out infinite; }
+    .step3 { animation: reveal3 9s ease-out infinite; }
+    .out3  { animation: revealOut3 9s ease-out infinite; }
+    .cursor { animation: blink 1s step-end infinite; }
+
+    @keyframes reveal1 {
+      0%, 2% { opacity: 0; }
+      6%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes revealOut1 {
+      0%, 10% { opacity: 0; }
+      14%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes reveal2 {
+      0%, 26% { opacity: 0; }
+      30%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes revealOut2 {
+      0%, 36% { opacity: 0; }
+      40%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes reveal3 {
+      0%, 56% { opacity: 0; }
+      60%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes revealOut3 {
+      0%, 66% { opacity: 0; }
+      70%, 96% { opacity: 1; }
+      100% { opacity: 0.95; }
+    }
+    @keyframes blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .step1, .out1, .step2, .out2, .step3, .out3 { animation: none; opacity: 1; }
+    }
+  </style>
+
+  <!-- Terminal Window Shadow & Shell -->
+  <rect x="2" y="2" width="876" height="356" rx="12" fill="#0B1014" stroke="#263040" stroke-width="1.5" />
+  <rect x="3" y="3" width="874" height="38" rx="11" fill="#161B22" />
+  <line x1="3" y1="41" x2="877" y2="41" stroke="#263040" stroke-width="1" />
+
+  <!-- macOS/Linux Window Traffic Controls -->
+  <circle cx="24" cy="22" r="6" fill="#FF5F56" />
+  <circle cx="44" cy="22" r="6" fill="#FFBD2E" />
+  <circle cx="64" cy="22" r="6" fill="#27C93F" />
+
+  <text x="440" y="26" text-anchor="middle" fill="#94A3B8" class="mono" font-size="12" font-weight="600">
+    zsh — mcp-tool-guard v0.6.0 (0 runtime dependencies • Python 3.12)
+  </text>
+
+  <!-- Command 1: Live A2A v1.0 EdDSA + JWKS + JCS Verification -->
+  <g class="step1">
+    <text x="26" y="74" class="mono">
+      <tspan fill="#38BDF8" font-weight="700">$</tspan>
+      <tspan fill="#F8FAFC"> a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1</tspan>
+    </text>
+  </g>
+  <g class="out1">
+    <text x="26" y="98" class="mono">
+      <tspan fill="#4ADE80" font-weight="700">✔ VERIFIED_EDDSA (0 JCS divergence)</tspan>
+      <tspan fill="#94A3B8"> • kid=khoaphan-dev-ed25519-2026-12 • SSRF-pinned TLS</tspan>
+    </text>
+    <text x="26" y="118" class="mono" fill="#64748B">
+      [ALLOWED] Clean A2A v1.0.1 AgentCard: 0 A2ABreak findings, 0 ProtoJSON/JCS splits (exit 0)
+    </text>
+  </g>
+
+  <!-- Command 2: Multi-Language 11-CVE Lockfile & Split-Brain SCA -->
+  <g class="step2">
+    <text x="26" y="160" class="mono">
+      <tspan fill="#38BDF8" font-weight="700">$</tspan>
+      <tspan fill="#F8FAFC"> a2a-card-guard sca .</tspan>
+    </text>
+  </g>
+  <g class="out2">
+    <text x="26" y="184" class="mono">
+      <tspan fill="#F87171" font-weight="700">✖ CVE-2026-90790 (a2a-sdk &lt;= 1.1.3 SSRF) + Split-Brain caught</tspan>
+    </text>
+    <text x="26" y="204" class="mono" fill="#FCA5A5">
+      - [HIGH] (A2A-08/CVE-2026-90790) uv.lock:14 — upgrade a2a-sdk to &gt;= 1.1.4
+    </text>
+    <text x="26" y="224" class="mono" fill="#FCD34D">
+      - [HIGH] (A2A-08/A2A_V03_V10_FRAMEWORK_SPLIT_BRAIN) crewai pins a2a-sdk &lt; 0.4 vs v1.0 card
+    </text>
+  </g>
+
+  <!-- Command 3: Built-In Zero-Dependency MCP Stdio Server -->
+  <g class="step3">
+    <text x="26" y="266" class="mono">
+      <tspan fill="#38BDF8" font-weight="700">$</tspan>
+      <tspan fill="#F8FAFC"> mcp-tool-guard serve</tspan>
+    </text>
+  </g>
+  <g class="out3">
+    <text x="26" y="290" class="mono">
+      <tspan fill="#4ADE80" font-weight="700">● MCP stdio server ready (6 read-only security tools)</tspan>
+      <tspan fill="#94A3B8"> • protocol 2025-03-26 / 2024-11-05</tspan>
+    </text>
+    <text x="26" y="312" class="mono" fill="#93C5FD">
+      tools: guard_scan_mcp_tools • guard_verify_mcp_pins • a2a_audit_agent_card
+    </text>
+    <text x="26" y="332" class="mono" fill="#93C5FD">
+             a2a_check_jcs_divergence • a2a_scan_lockfiles_sca • guard_audit_mcp_toolbox
+    </text>
+    <rect x="708" y="320" width="8" height="15" fill="#38BDF8" class="cursor" />
+  </g>
+</svg>
