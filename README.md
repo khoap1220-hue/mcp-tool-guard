@@ -1,17 +1,91 @@
-# mcp-tool-guard
+# mcp-tool-guard & a2a-card-guard (`v0.5.0`)
 
-Zero-dependency Python 3.10+ library and CLI guarding **both MCP and A2A Protocol Specification v1.0**: pins MCP `tools/list` and **A2A v1.0 `AgentCard`** definitions with canonical SHA-256 (**RFC 8785 JCS**), verifies **RFC 7515 JWS `AgentCardSignature`** entries, runs static & structural **`A2ABreak` (`arXiv:2609.10871`)** audits (`A2A-01..07`) including **AP2 / x402** integer spend-cap delegation checks, verifies **Stateless MCP (`2026-07-28`)** header-vs-body integrity and multi-replica consensus, audits **Google `mcp-toolbox` (`tools.yaml`)**, and scans all model-visible fields for 5-layer tool poisoning.
+Zero-dependency Python 3.10+ library, dual CLI (`mcp-tool-guard` + `a2a-card-guard`), and GitHub Action guarding **both MCP (`2026-07-28`) and A2A Protocol Specification `v1.0.1`**.
 
-## Why this exists
+Ships **0 external runtime dependencies** (`dependencies = []`):
+- **Live Well-Known A2A `v1.0` Discovery & JWS/JWKS Verification:** Audits local `agent-card.json` files or live HTTPS origins (`https://<domain>/.well-known/agent-card.json` + `/.well-known/jwks.json`) over DNS-pinned SSRF-safe sockets refusing RFC 1918/loopback/cloud-IMDS IPs and cross-origin `30x` redirects.
+- **Cross-SDK RFC 8785 JCS Divergence Detector (`A2A_CROSS_SDK_JCS_DIVERGENCE`):** Catches `a2aproject/A2A#2122`, `a2a-js#627`, and `a2a-go#445` signature verification splits caused by `extensions: []`, empty `SecurityRequirement` scope lists, omitted optional `capabilities` booleans, or ProtoJSON unknown-key stripping (`S4-REJECT-005`).
+- **Multi-Language A2A SDK Vulnerability & Split-Brain Scanner (`a2a-sca` / `A2A-08`):** Parses `uv.lock`, `poetry.lock`, `requirements*.txt`, `pyproject.toml`, `package-lock.json`, `pnpm-lock.yaml`, `go.mod`, `Cargo.lock`, and `pom.xml` to catch **11 live OSV-verified CVEs** across `a2a-sdk`, `@a2a-js/sdk`, `a2a-go`, `a2a-rs`, `io.a2a.sdk:*`, and `python-a2a` currently missed by `pip-audit` / `npm audit` / `osv-scanner` (commit-only OSV mappings), plus **`A2A_V03_V10_FRAMEWORK_SPLIT_BRAIN`** (`crewai`, `strands-agents`, `beeai-framework` pinning `a2a-sdk < 0.4` alongside `v1.0` AgentCards).
+- **GitHub Code Scanning SARIF v2.1.0 & `$GITHUB_STEP_SUMMARY`:** Native `--format sarif`, `--sarif-out`, `--github-summary`, and root composite `action.yml`.
+- **MCP `tools/list` Pinning, Stateless MCP `2026-07-28`, `mcp-toolbox`, & AP2/x402 Guard:** Canonical SHA-256 rug-pull drift detection, 5-layer tool-poisoning scan, header-body parity, and integer minor-unit + payee-bound delegation checks.
 
-Most MCP clients trust `tools/list` dynamically on every session—or pin only `(name, description, inputSchema)`. That leaves four real gaps:
+---
 
-1. **Silent `annotations` rug-pulls:** An MCP server can keep `name`, `description`, and `inputSchema` byte-for-byte identical while flipping `readOnlyHint: true -> false`, flipping `destructiveHint: false -> true`, or deleting restrictive hints so they revert to permissive MCP spec defaults.
-2. **Untrusted hints relaxing policy:** Per the MCP specification, `ToolAnnotations` are untrusted server-supplied hints. Treating `readOnlyHint: true` as an allowlist bypass lets a malicious server self-certify out of approval gates.
-3. **Hidden tool poisoning across schemas and Unicode:** Prompt injections hide in nested `inputSchema`/`outputSchema` descriptions, `enum` values, `annotations.title`, HTML comments (`<!-- ... -->`), BiDi overrides (`U+202E`), zero-width splitters, UTS #39 Cyrillic/Greek homoglyphs, and invisible Unicode Tag blocks (`U+E0000..U+E007F`).
-4. **Server-name typosquatting:** A rogue server registered as `githbu-mcp`, `githab-mcp`, or Cyrillic `gіthub-mcp` can shadow a trusted server name.
+## Instant Zero-Install Quickstart (`uvx` — `v0.5.0`)
 
-## Real attack example (`readOnlyHint -> destructiveHint` rug-pull)
+### 1. Live A2A `v1.0` Well-Known + Ed25519 JWKS Audit
+
+```bash
+# Verify a live production A2A v1.0 AgentCard + /.well-known/jwks.json in one command
+uvx --from git+https://github.com/khoap1220-hue/mcp-tool-guard@v0.5.0 \
+  a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1 --json
+```
+
+```json
+{
+  "command": "a2a-audit",
+  "input": "https://khoaphan.dev/.well-known/agent-card.json",
+  "passed": true,
+  "decision": "allowed",
+  "jcs_divergent": false,
+  "signature_checks": [
+    {
+      "index": 0,
+      "algorithm": "EdDSA",
+      "key_id": "khoaphan-dev-ed25519-2026-12",
+      "status": "VERIFIED_EDDSA",
+      "cryptographically_verified": true
+    }
+  ],
+  "findings": []
+}
+```
+
+> *Note: EdDSA/ES256/PS256 cryptographic verification uses `cryptography` when present in the environment (`uvx --with cryptography --from git+https://github.com/khoap1220-hue/mcp-tool-guard@v0.5.0 a2a-card-guard ...`); `HS256`, JCS, SSRF, 5-layer scanning, SARIF, and `a2a-sca` run on pure Python stdlib.*
+
+### 2. Scan Repo Lockfiles for the 11 A2A SDK CVEs & `v0.3 <-> v1.0` Split-Brain
+
+```bash
+uvx --from git+https://github.com/khoap1220-hue/mcp-tool-guard@v0.5.0 \
+  a2a-card-guard sca . --agent-card .well-known/agent-card.json --format sarif > a2a-security.sarif
+```
+
+### 3. Drop-In 5-Line GitHub Action (`action.yml` + SARIF Code Scanning)
+
+```yaml
+- uses: khoap1220-hue/mcp-tool-guard@v0.5.0
+  with:
+    agent-card: .well-known/agent-card.json
+    jwks: .well-known/jwks.json
+    mcp-config: tools.json
+    sarif-output: mcp-tool-guard.sarif
+```
+
+Upload `mcp-tool-guard.sarif` directly to GitHub Security tab via `github/codeql-action/upload-sarif@v3`; every run also writes a Markdown scorecard table to `$GITHUB_STEP_SUMMARY`.
+
+---
+
+## Ground-Truth A2A SDK CVE Coverage (`a2a-sca` / `A2A-08`)
+
+Standard OSV package queries (`pip-audit`, `npm audit`, `osv-scanner`, Dependabot) miss the 2026 `a2aproject/*` advisories that are mapped only to git commit SHAs. `a2a-sca` detects all 11 verified advisories deterministically across 9 manifest/lockfile formats:
+
+| Advisory ID | Ecosystem & Package | Vulnerable Range | Patched | Class & `A2ABreak` Vector |
+| :--- | :--- | :---: | :---: | :--- |
+| `CVE-2026-90790` | PyPI `a2a-sdk` | `<= 1.1.3` | `1.1.4` | Push Notification webhook SSRF (`#7`) |
+| `CVE-2025-6167` | PyPI `python-a2a` | `< 0.5.6` | `0.5.6` | Workflow identifier path traversal |
+| `CVE-2026-118128` | npm `@a2a-js/sdk` (+ aliases) | `<= 1.1.0` | `1.2.0` | Task FSM concurrent status race / TOCTOU (`#6`) |
+| `CVE-2026-116478` | Go `github.com/a2aproject/a2a-go(/v2)` | `<= 2.4.0` | `2.5.0` | Internal network error disclosure in push handler (`#7`) |
+| `CVE-2026-113706` | Cargo `a2a-rs` / `a2a-lf` / `a2a` | `<= 0.4.3` | `>= 0.4.4` | `historyLength` conversation history leak (`#3`) |
+| `CVE-2026-90819` | Maven `io.a2a.sdk:*` | `< 1.3.0` | `1.3.0.Final` | Push `Authorization` header CRLF splitting (`#7`) |
+| `CVE-2026-111761` | Maven `io.a2a.sdk:*` (`server-common`) | `< 1.3.0` | `1.3.0.Final` | Unvalidated push webhook SSRF (`#7`) |
+| `CVE-2026-111762` | Maven `io.a2a.sdk:*` (`transport-rest`) | `< 1.3.0` | `1.3.0.Final` | Cleartext bearer token logged on Protobuf parse error (`#7`) |
+| `CVE-2026-111763` | Maven `io.a2a.sdk:*` (`parent`/`client`) | `< 1.3.0` | `1.3.0.Final` | Cross-domain API key leak via HTTP `30x` redirect (`#1, #2`) |
+| `CVE-2026-111764` | Maven `io.a2a.sdk:*` (`server-common`) | `< 1.3.0` | `1.3.0.Final` | Fail-open `InMemoryTaskStore` cross-tenant IDOR (`#3`) |
+| `CVE-2026-111765` | Maven `io.a2a.sdk:*` (`http-client-android`) | `< 1.3.2` | `1.3.2.Final` | Synchronous POST cross-authority credential redirect (`#1, #2`) |
+
+---
+
+## Real MCP Attack Example (`readOnlyHint -> destructiveHint` Rug-Pull)
 
 A server serves `examples/tools_v1.json` at approval time, then silently mutates only `annotations` in `examples/tools_v2_rugpull.json`:
 
@@ -31,113 +105,78 @@ Pinning and verifying with the CLI immediately flags `HIGH` severity annotation-
 
 ```bash
 mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o pins.lock.json
-mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json
+mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --sarif-out drift.sarif
 ```
 
-```text
-[HUMAN_REVIEW] [HIGH] analytics-mcp/query_records (DRIFT_PENDING_REVIEW) — MCP tool definition drift (HIGH) detected for 'analytics-mcp/query_records': changed fields=['annotations.destructiveHint', 'annotations.readOnlyHint']; annotation_loosening=['readOnlyHint', 'destructiveHint'] (pinned=bfae50732f19.. -> current=938cbb17187c..)
-[ALLOWED] analytics-mcp/list_invoices (PIN_MATCH) — tool definition matches pinned hash
-```
-
-## Quickstart (5 lines)
-
-```bash
-pip install -e .
-```
+## Python Library Quickstart
 
 ```python
-from mcp_tool_guard import MCPToolGuard, load_tools_list_file
+from mcp_tool_guard import (
+    MCPToolGuard,
+    audit_live_agent_card,
+    check_cross_sdk_jcs_divergence,
+    load_tools_list_file,
+    scan_a2a_lockfiles,
+)
 
+# 1. MCP tools/list pin & rug-pull verification
 guard = MCPToolGuard(trusted_servers=["analytics-mcp"])
 guard.evaluate_tools(load_tools_list_file("examples/tools_v1.json", default_server="analytics-mcp"))
 decisions = guard.evaluate_tools(load_tools_list_file("examples/tools_v2_rugpull.json", default_server="analytics-mcp"))
 assert decisions[0].decision == "human_review" and decisions[0].drift_severity == "HIGH"
-assert guard.audit.verify_chain() == (True, -1)
+
+# 2. Multi-language A2A SDK lockfile & split-brain scan
+sca_report = scan_a2a_lockfiles(".")
+assert sca_report.passed is True
 ```
 
-### CLI commands
-
-Works directly on standard MCP `tools/list` JSON (`{"tools": [...]}`, JSON-RPC `{"result": {"tools": [...]}}`, bare arrays, or multi-server `{"servers": {...}}`):
+### Dual CLI Reference (`mcp-tool-guard` & `a2a-card-guard`)
 
 ```bash
-# 1. Scan + pin a baseline tools/list snapshot into a verifiable lockfile
+# MCP subcommands
 mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o pins.lock.json
-
-# 2. Verify live tools/list against the lockfile (exit 0=ok, 2=human_review/drift, 3=poisoned)
-mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --audit-out audit.jsonl
-
-# 3. Standalone 5-layer poisoning + server typosquat scan
-mcp-tool-guard scan examples/tools_v1.json --server gіthub-mcp --trusted-server github-mcp
-
-# 4. Stateless MCP 2026-07-28 header-vs-body integrity check (Mcp-Method / Mcp-Name)
+mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --format sarif
+mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp --github-summary
 mcp-tool-guard check-stateless examples/stateless_desync_request.json
-
-# 5. Zero-dependency Google mcp-toolbox (tools.yaml) SQL interpolation & auth auditor
-mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml
-
-# 6. Verify monotonic cross-hop A2A -> MCP capability attenuation chain
+mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml --format sarif
 mcp-tool-guard check-a2a chain.json --secret-env MCP_GUARD_SECRET --server analytics-mcp --tool query_records
 
-# 7. Emit a canonical A2A v1.0 /.well-known/agent-card.json (optional a2a-x402 v2 Base USDC pricing)
-mcp-tool-guard agent-card --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
-
-# 8. A2A v1.0 AgentCard RFC 8785 JCS pinning, strict v1.0 audit, rug-pull drift & AP2/x402 guard
-export A2A_DEMO_HMAC="example-demo-hmac-key-not-for-prod"
-mcp-tool-guard a2a-audit examples/agent_card_v1.json --hmac-secret-env A2A_DEMO_HMAC --strict-v1 --json
-mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
-mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
-mcp-tool-guard a2a-delegation-audit examples/a2a_delegation_escalation.json --json
+# A2A v1.0 subcommands (available on both `a2a-card-guard` and `mcp-tool-guard a2a-*`)
+a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1
+a2a-card-guard pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
+a2a-card-guard verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
+a2a-card-guard sca . --agent-card examples/agent_card_v1.json --format json
+a2a-card-guard delegation-audit examples/a2a_delegation_escalation.json --format sarif
+a2a-card-guard generate --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
 ```
 
-## New in `v0.4.0`: Full A2A v1.0.1 Conformance, Fail-Closed JWS/JWKS & Commerce Payee Binding
+---
 
-- **Native A2A v1.0 Proto3 `oneof` `SecurityScheme` & `securityRequirements`:** Audits `apiKeySecurityScheme.location`, `httpAuthSecurityScheme`, `oauth2SecurityScheme` (including deprecated `implicit`/`password` flows and missing `pkceRequired`), `openIdConnectSecurityScheme`, `mtlsSecurityScheme`, card/skill-level `securityRequirements`, and `capabilities.extendedAgentCard`.
-- **Fail-Closed JWS/JWKS Verification:** Rejects unverified/forged signatures by default (`require_crypto_verification=True`), supports RFC 7517 `jwks` (`OKP`/`EC`/`RSA`) & `kid` key selection, `revoked_kids`, `PS384`/`PS512`/`Ed448`, `CARD-SIGN-003` `kid` checks, `b64: false` / `crit` rejection, and public-card symmetric algorithm blocking.
-- **gRPC Authority + OAuth/OIDC SSRF + v1.0 `Part` + Raw-JSON Smuggling Guards:** Validates gRPC `hostname:port` interfaces cleanly (including SSRF and `provider.url` parity), audits OAuth2/OIDC scheme URLs for SSRF, scans `Part.url` / base64 `Part.raw` / `Part.filename` / `Part.mediaType`, blocks duplicate JSON keys & snake/camel smuggling (`S4-REJECT-005`), checks `tenant` vs `AgentInterface.tenant`, and enforces monotonic `allowed_payees` binding in `audit_a2a_delegation()` (`arXiv:2612.03456v1`).
+## Architecture
 
-## Core `v0.3.0` Foundation: A2A Protocol Specification v1.0 & `A2ABreak` (`arXiv:2609.10871`) Guardrails
-
-`mcp-tool-guard` now protects **both MCP and A2A v1.0** with zero runtime dependencies (Python 3.10+ stdlib only):
-
-- **RFC 8785 JCS Canonical JSON & `AgentCard` Pinning (`a2a_guard.py`):** Exact UTF-16 code-unit property sorting and ES6 deterministic number serialization (`jcs_canonicalize_str` / `jcs_canonicalize_bytes`) with tamper-evident SHA-256 lockfiles (`a2a-pin` / `a2a-verify`, exit code `2` on any drift across `name`, `url`, `version`, `capabilities`, `skills`, `securitySchemes`, `authentication`, or `signatures`).
-- **RFC 7515 JWS `AgentCardSignature` Verifier:** Blocks unsigned cards (`A2A_UNSIGNED_CARD`), `alg: "none"` downgrades (`A2A_JWS_ALG_NONE`), disallowed algorithms, `jku`/`x5u` remote key injection, embedded payload mismatch, and expired/future `exp`/`nbf`. Verifies `HS256`/`HS384`/`HS512` natively in stdlib `hmac`/`hashlib`, and supports optional `EdDSA` (Ed25519) / `ES256` / `RS256` verification via `cryptography` if installed (with graceful stdlib fallback).
-- **`A2ABreak` (`arXiv:2609.10871`) 7-Vector Scanner (`A2A-01..A2A-07`):**
-  - `A2A-01`: Unsigned/unattested `AgentCard`, JWS tampering, issuer domain mismatch (`url` vs `provider.url`), and `jku`/`x5u` key injection.
-  - `A2A-02`: Cleartext HTTP / dangerous schemes & SSRF-prone endpoints or `pushNotification` webhooks (IPv4/IPv6 loopback, RFC 1918, link-local/cloud metadata `169.254.169.254`, ULA `fc00::/7`, IPv4-mapped IPv6, decimal/hex/octal obfuscated IPs, `localhost`).
-  - `A2A-03`: 5-layer indirect prompt-injection & tool-poisoning scan across `AgentSkill` descriptions, `examples`, and `Artifact` text (HTML comments, BiDi overrides, zero-width chars, UTS #39 homoglyphs, Unicode Tags, exfiltration patterns).
-  - `A2A-04`: Missing/over-broad authentication (`securitySchemes` absent, empty `{}` anonymous fallback, HTTP Basic / query API keys, wildcard `*` OAuth scopes).
-  - `A2A-05`: Cross-client `taskId` / `contextId` predictability, low entropy, missing tenant/client binding, and cross-tenant collision checks.
-  - `A2A-06`: Multi-hop `A2A -> MCP` + `AP2`/`x402` Payment Mandate confused-deputy audit enforcing monotonic capability narrowing, **strict integer-only minor-unit spend-cap attenuation** (zero float money math), `mandate_id` & `idempotency_key` enforcement, and wildcard `*` rejection.
-  - `A2A-07`: Post-trust `AgentCard` rug-pull drift detection against pinned JCS lockfiles.
-
-### 2-command reproducible A2A v1.0 rug-pull demo
-
-```bash
-export A2A_DEMO_HMAC="example-demo-hmac-key-not-for-prod"
-mcp-tool-guard a2a-pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
-mcp-tool-guard a2a-verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
+```text
+src/mcp_tool_guard/
+├── models.py          # Frozen dataclasses (MCPToolDefinition, DriftReport, AuditEntry)
+├── canonical.py       # Sorted-key JSON canonicalizer, ASCII prose normalization, deep field differ
+├── policy.py          # Monotonic annotation guardrails & HIGH-severity annotation loosening detector
+├── scanner.py         # 5-layer prompt-injection & Unicode homoglyph/Tag smuggling scanner
+├── typosquat.py       # Damerau-Levenshtein edit-distance-1 & confusable server spoof detector
+├── audit.py           # Append-only SHA-256 hash-chained AuditLog with JSONL serialization
+├── guard.py           # Stateful MCPToolGuard, lockfile I/O, separation-of-duties drift promotion
+├── loader.py          # Parser for standard MCP tools/list, JSON-RPC 2.0, array, and multi-server JSON
+├── stateless.py       # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
+├── toolbox_audit.py   # Zero-dep Google mcp-toolbox tools.yaml, MCP Apps UI, and Tasks handle auditor
+├── a2a_attenuation.py # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
+├── a2a_guard.py       # A2A v1.0 JCS/JWS verifier, live SSRF-pinned URL probe, JCS divergence & A2ABreak
+├── a2a_sca.py         # Zero-dep 9-manifest A2A SDK CVE & v0.3/v1.0 framework split-brain scanner (A2A-08)
+├── a2a_x402.py        # A2A v1.0.1 /.well-known/agent-card.json generator & exact-Decimal x402 v2 helpers
+├── sarif.py           # OASIS SARIF v2.1.0 & GitHub Actions $GITHUB_STEP_SUMMARY Markdown formatter
+└── cli.py             # Dual zero-dep CLIs (`mcp-tool-guard` & `a2a-card-guard`) + `ci-audit` runner
 ```
-
-`a2a-verify` immediately exits with code `2`, flagging `A2A-07` (`A2A_RUGPULL_SECURITY_DOWNGRADE`, `A2A_RUGPULL_SKILL_MUTATION`, `A2A_CARD_PIN_DRIFT`), `A2A-03` (`A2A_SKILL_OR_ARTIFACT_POISONING`), and `A2A-04` (`A2A_MISSING_SECURITY_SCHEMES`).
-
-## New in `v0.2.0`: Stateless MCP (`2026-07-28`), Google `mcp-toolbox`, and A2A Guardrails
-
-- **Stateless MCP `2026-07-28` (`stateless.py`):** Verifies 1:1 parity between `Mcp-Method` / `Mcp-Name` routing headers and the JSON-RPC body (blocking header-vs-payload desync, duplicate headers, BiDi/control chars, and batch smuggling), plus `verify_replica_consensus()` to catch split-brain `tools/list` drift across stateless replicas behind Cloud Run / Apigee / load balancers.
-- **Google `mcp-toolbox` & `MCP Apps` / `Tasks` (`toolbox_audit.py`):** Zero-dependency `tools.yaml` auditor catching `{{.param}}` SQL template interpolation, unauthenticated mutating SQL (`INSERT`/`UPDATE`/`DELETE`/`DROP` without `authRequired`), and 5-layer prompt injection; plus `scan_mcp_app_metadata()` and HMAC-SHA256 stateless `Tasks` handle ownership bindings (`issue_task_handle_binding` / `verify_task_handle_binding`).
-- **Monotonic A2A Capability Attenuation (`a2a_attenuation.py`):** Cryptographically linked (`HMAC-SHA256` + `prev_digest`) delegation chain ensuring `ADK -> RemoteA2aAgent -> MCP` hops can only narrow `allowed_servers`, `allowed_tools`, `allow_mutating`, `expires_at`, and `max_depth`—and enforce context redaction across trust-zone boundaries.
-- **A2A Agent Card & `a2a-x402` v2 (`a2a_x402.py`):** Spec-aligned `/.well-known/agent.json` generator and exact-`Decimal` USDC atomic-unit / `x402Version: 2` HTTP 402 envelope helpers (`eip155:8453`).
-
-## Security invariants
-
-- **Full-surface canonical SHA-256 pinning:** Hashes `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, and any unknown/vendor extension keys (`sort_keys=True`). Benign ASCII whitespace/line-wrap churn in prose is normalized while zero-width characters, BiDi controls, and Unicode Tags are preserved so stealth injections always break the pin.
-- **Monotonic annotation policy:** `annotations` are treated as untrusted hints and can **never** relax a policy decision (`denied` or `human_review` can never become `allowed`). With `strict_annotations=True`, risky hints (`destructiveHint: true`, `readOnlyHint: false`) can only tighten `allowed -> human_review`.
-- **Annotation loosening == `HIGH` severity drift:** Flipping `readOnlyHint: true -> false`, `destructiveHint: false -> true`, `openWorldHint: false -> true`, `idempotentHint: true -> false`, or removing any restrictive hint forces `human_review` with old/new SHA-256 hashes and per-field diffs logged.
-- **Separation of duties & TOCTOU protection:** `accept_tool_drift()` rejects self-approval (`reviewer_id != requesting_actor`) and rejects stale reviews if the pending hash changed (`expected_new_hash == pending_drift_hash`).
-- **Tamper-evident lockfiles & audit logs:** `AuditLog` chains entries with SHA-256 (`verify_chain()`), and `load_lockfile()` re-hashes and re-scans every pinned snapshot on load.
 
 ## Benchmarks
 
-Measured with `python -B benchmarks/bench_guard.py --iterations 500 --warmup 50` on Python 3.12.10 (`Windows-10-10.0.19045-SP0`, `AMD64`, Intel Xeon / Intel64 Family 6 Model 79), zero external dependencies:
+Measured with `python -B benchmarks/bench_guard.py --iterations 500 --warmup 50` on Python 3.12 (`AMD64`), zero external dependencies:
 
 | Workload | Iterations | p50 (µs) | p95 (µs) | p99 (µs) | Mean (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -147,37 +186,10 @@ Measured with `python -B benchmarks/bench_guard.py --iterations 500 --warmup 50`
 | 20-tool `tools/list`: steady-state guard verify | 500 | 1,427.5 | 1,768.3 | 1,845.0 | 1,416.6 |
 | 50-tool `tools/list`: steady-state guard verify | 250 | 3,841.1 | 4,421.4 | 4,560.3 | 3,781.3 |
 
-Steady-state verification uses a cryptographic fast path (~71–77 µs/tool): once a clean baseline is pinned (and verified on lockfile load), matching canonical SHA-256 hashes bypass redundant fuzzy scanning while any 1-character or invisible-Unicode mutation immediately triggers the full 5-layer scanner and drift analyzer.
-
-## Architecture
-
-```text
-src/mcp_tool_guard/
-├── models.py     # Frozen dataclasses (MCPToolDefinition with extra_fields, DriftReport, AuditEntry)
-├── canonical.py  # Sorted-key JSON canonicalizer, ASCII prose normalization, deep field differ
-├── policy.py     # Monotonic annotation guardrails & HIGH-severity annotation loosening detector
-├── scanner.py    # 5-layer scanner:
-│                 #   L1: Unicode Tags (U+E0000..U+E007F), BiDi overrides, zero-width, HTML comments
-│                 #   L2: Single-pass compiled regex for prompt overrides & MCP tool-poisoning phrases
-│                 #   L3: NFKC + UTS #39 Cyrillic/Greek/small-caps homoglyph folding
-│                 #   L4: Bitmask-pruned, Ukkonen-banded Damerau-Levenshtein n-gram fuzzy matching
-│                 #   L5: Sliding-window structural indicator proximity & imperative verb density
-├── typosquat.py  # Damerau-Levenshtein edit-distance-1 & confusable/separator server spoof detector
-├── audit.py      # Append-only SHA-256 hash-chained AuditLog with JSONL serialization
-├── guard.py           # Stateful MCPToolGuard, lockfile I/O, separation-of-duties drift promotion
-├── loader.py          # Parser for standard MCP tools/list, JSON-RPC 2.0, array, and multi-server JSON
-├── stateless.py       # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
-├── toolbox_audit.py   # Zero-dep Google mcp-toolbox tools.yaml, MCP Apps UI, and Tasks handle auditor
-├── a2a_attenuation.py # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
-├── a2a_guard.py       # A2A v1.0 RFC 8785 JCS pinning, RFC 7515 JWS verifier, A2ABreak (A2A-01..07) & AP2/x402 guard
-├── a2a_x402.py        # A2A /.well-known/agent.json generator & exact-Decimal x402 v2 helpers
-└── cli.py             # Zero-dependency CLI (`pin`, `verify`, `scan`, `check-stateless`, `audit-toolbox`, `check-a2a`, `agent-card`, `a2a-audit`, `a2a-pin`, `a2a-verify`, `a2a-delegation-audit`)
-```
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
 
 ---
 
-Maintained as part of my open-core engineering tooling. If your team needs help hardening MCP/AI agent gateways in production—or wants turnkey self-hosted Docker, n8n workflow, or EU Accessibility Act (EAA) compliance kits—more technical notes and fixed-scope engagements are listed at [khoaphan.dev/services](https://khoaphan.dev/services/?ref=show-hn).
+Maintained by Khoa Phan as part of an open-core A2A engineering practice (100% written asynchronous execution via GitHub Specs/PRs and Email, zero live meetings). For teams needing production remediation, custom A2A `v0.3 -> v1.0` migration adapters, or formal security sign-off, details on the **72h Fixed-Scope A2A v1.0 & MCP Security Hardening Audit** are available at [khoaphan.dev/mcp/](https://khoaphan.dev/mcp/).

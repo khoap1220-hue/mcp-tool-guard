@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.4.0"
-description = "Zero-dependency MCP & A2A v1.0 security guardrails: RFC 8785 JCS AgentCard pinning, RFC 7515 JWS verification, A2ABreak scanner, AP2/x402 delegation guard, Stateless MCP 2026-07-28, and 5-layer tool-poisoning scan."
+version = "0.5.0"
+description = "Zero-dependency MCP & A2A v1.0 security guardrails (`mcp-tool-guard` + `a2a-card-guard`): live Well-Known JCS/JWS auditing, cross-SDK JCS divergence check, 11-CVE multi-language A2A SDK lockfile scanner, SARIF v2.1.0, AP2/x402 payee guard, Stateless MCP 2026-07-28, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,9 +16,13 @@ authors = [
 keywords = [
     "mcp",
     "a2a",
+    "a2a-card-guard",
     "model-context-protocol",
     "agent2agent",
     "a2abreak",
+    "sarif",
+    "github-actions",
+    "sca",
     "security",
     "prompt-injection",
     "tool-poisoning",
@@ -48,11 +52,13 @@ dev = [
 
 [project.scripts]
 mcp-tool-guard = "mcp_tool_guard.cli:main"
+a2a-card-guard = "mcp_tool_guard.cli:main_a2a"
 
 [project.urls]
 Homepage = "https://github.com/khoap1220-hue/mcp-tool-guard"
 Repository = "https://github.com/khoap1220-hue/mcp-tool-guard"
 Issues = "https://github.com/khoap1220-hue/mcp-tool-guard/issues"
+Documentation = "https://khoaphan.dev/mcp/"
 
 [tool.setuptools.packages.find]
 where = ["src"]

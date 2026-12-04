@@ -40,9 +40,10 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: pytest -p no:cacheprovider -v
 
-      - name: CLI smoke check on example rug-pull
+      - name: CLI smoke check (mcp-tool-guard + a2a-card-guard + SARIF + SCA)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          A2A_DEMO_HMAC: "example-demo-hmac-key-not-for-prod"
         run: |
           mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o /tmp/pins.lock.json
           mcp-tool-guard verify examples/tools_v1.json --server analytics-mcp -l /tmp/pins.lock.json
@@ -54,7 +55,9 @@ jobs:
             echo "Expected exit code 2 for annotation rug-pull drift, got $rc"
             exit 1
           fi
-          mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp
+          mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp --sarif-out /tmp/scan.sarif
+          a2a-card-guard audit examples/agent_card_v1.json --hmac-secret-env A2A_DEMO_HMAC --strict-v1 --sarif-out /tmp/a2a.sarif
+          a2a-card-guard sca . --format sarif > /tmp/sca.sarif
           set +e
           mcp-tool-guard check-stateless examples/stateless_desync_request.json
           rc_sl=$?
@@ -65,7 +68,20 @@ jobs:
             echo "Expected exit code 3 for stateless desync ($rc_sl) and unsafe toolbox yaml ($rc_tb)"
             exit 1
           fi
-          mcp-tool-guard agent-card --url https://guard.example.com >/dev/null
+          mcp-tool-guard agent-card --url https://guard.example.com --name guard >/dev/null
+
+      - name: Smoke-test composite GitHub Action (action.yml)
+        if: matrix.python-version == '3.12'
+        uses: ./
+        env:
+          A2A_DEMO_HMAC: "example-demo-hmac-key-not-for-prod"
+        with:
+          agent-card: examples/agent_card_v1.json
+          hmac-secret-env: A2A_DEMO_HMAC
+          mcp-config: examples/tools_v1.json
+          scan-lockfiles: pyproject.toml
+          strict-v1: "true"
+          sarif-output: /tmp/action-smoke.sarif
 
       - name: Smoke-test benchmark script
         env:

@@ -2,6 +2,20 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [0.5.0] - 2026-12-04
+
+### Added
+- **Multi-Language A2A SDK Vulnerability & Split-Brain Scanner (`src/mcp_tool_guard/a2a_sca.py` — `A2A-08`):**
+  - Zero-dependency lockfile and manifest parser supporting `uv.lock`, `poetry.lock`, `requirements*.txt`, `pyproject.toml` (PEP 621, PEP 735 `dependency-groups`, and Poetry), `package-lock.json` (v1/v2/v3 + npm aliases), `pnpm-lock.yaml`, `package.json`, `go.mod` (`require` + `replace`), `Cargo.lock`, and `pom.xml` (`<properties>${...}</properties>` interpolation + DTD/ENTITY rejection).
+  - Detects all **11 live OSV-verified A2A SDK CVEs** (`CVE-2026-90790`, `CVE-2025-6167`, `CVE-2026-118128`, `CVE-2026-116478`, `CVE-2026-113706`, `CVE-2026-90819`, `CVE-2026-111761`, `CVE-2026-111762`, `CVE-2026-111763`, `CVE-2026-111764`, `CVE-2026-111765`) across PyPI, npm, Go, Cargo, and Maven.
+  - Detects **`A2A_V03_V10_FRAMEWORK_SPLIT_BRAIN`** when manifests pin `a2a-sdk < 0.4` / `@a2a-js/sdk < 0.4` or lock `v0.3` frameworks (`crewai`, `strands-agents`, `beeai-framework`, `@strands-agents/sdk`) alongside an A2A `v1.0` `AgentCard` or `v1.0` SDK dependency.
+- **Dual Console Entrypoint `a2a-card-guard` + Live Well-Known HTTPS Probe & Cross-SDK JCS Divergence Check:**
+  - Added `[project.scripts]` entrypoint `a2a-card-guard = "mcp_tool_guard.cli:main_a2a"` (`audit`, `pin`, `verify`, `sca`, `delegation-audit`, `generate`, `ci-audit`) alongside `mcp-tool-guard`.
+  - Added DNS-pinned SSRF-safe HTTPS fetching (`fetch_ssrf_safe_https_text`, `audit_live_agent_card`, `--auto-jwks`) blocking loopback, RFC 1918, link-local/cloud-IMDS, ULA, CGNAT, obfuscated IPv4s, DNS rebinding TOCTOU, and cross-origin `30x` redirects.
+  - Added `check_cross_sdk_jcs_divergence()` flagging `A2A_CROSS_SDK_JCS_DIVERGENCE` (`a2aproject/A2A#2122`, `a2a-js#627`, `a2a-go#445`, `a2a-tck#261`) on empty `extensions: []`, empty `SecurityRequirement` scope lists, omitted optional `capabilities` booleans, and unknown top-level keys.
+- **SARIF v2.1.0 & `$GITHUB_STEP_SUMMARY` Reporting (`src/mcp_tool_guard/sarif.py`) + Root Composite GitHub Action (`action.yml`):**
+  - Added `--format sarif`, `--sarif-out`, and `--github-summary` across CLI audit/scan commands plus unified `ci-audit` runner and root `action.yml` (`MCP & A2A v1.0 Security Guard`).
+
 ## [0.4.0] - 2026-12-03
 
 ### Security & A2A v1.0.1 Conformance Hardening
@@ -31,23 +45,7 @@ All notable changes to `mcp-tool-guard` are documented in this file.
   - **RFC 8785 JCS Canonical JSON Serialization** (`jcs_canonicalize_str`, `jcs_canonicalize_bytes`) with UTF-16 code-unit property sorting, ES6 deterministic number formatting, and strict rejection of non-finite floats.
   - **Canonical SHA-256 `AgentCard` Pinning & Rug-Pull Drift Detection (`A2A-07`)**: `pin_agent_card`, `save_agent_card_lockfile`, `load_agent_card_lockfile` (with tamper-evident digest self-check), `select_pinned_card_record`, and `verify_agent_card_pin`.
   - **RFC 7515 JWS `AgentCardSignature` Signing & Verification**: `sign_agent_card_hs256` and `verify_agent_card_signatures` blocking missing signatures (`A2A_UNSIGNED_CARD`), `alg: "none"` downgrades, disallowed algorithms, `jku`/`x5u` remote key injection, inline `jwk`, embedded JWS payload mismatches, and expired/future `exp`/`nbf`. Verifies `HS256`/`HS384`/`HS512` natively in Python stdlib and supports optional `EdDSA` (Ed25519) / `ES256` / `RS256` verification via `cryptography` when installed, with graceful stdlib fallback.
-  - **`A2ABreak` Static & Structural Scanner (`A2A-01`..`A2A-07`)**:
-    - `A2A-01`: Unsigned/unattested `AgentCard`, JWS integrity, `jku`/`x5u` injection, and issuer domain parity (`url` / interfaces vs `provider.url`).
-    - `A2A-02`: HTTPS enforcement and SSRF protection (`check_url_ssrf_and_tls`) across endpoints and `pushNotification` webhooks (IPv4/IPv6 loopback, RFC 1918, link-local/cloud metadata, ULA, CGNAT, IPv4-mapped IPv6, decimal/hex/octal obfuscated IPv4, `localhost`).
-    - `A2A-03`: 5-layer prompt-injection & tool-poisoning scan across `AgentCard`, `skills`, `examples`, `extensions`, and `artifacts`.
-    - `A2A-04`: Authentication & `securitySchemes` hardening (missing schemes, anonymous `{}` fallback, HTTP Basic / query API keys, wildcard `*` OAuth scopes).
-    - `A2A-05`: Cross-client `taskId` / `contextId` unpredictability, entropy, tenant/client binding, and cross-tenant collision audit (`audit_a2a_task_context`).
-    - `A2A-06`: Multi-hop `A2A -> MCP` + `AP2`/`x402` Payment Mandate delegation audit (`audit_a2a_delegation`) enforcing monotonic capability narrowing, strict integer-only minor-unit spend-cap attenuation (zero float money math), `mandate_id` & `idempotency_key` checks, negative slippage rejection, and wildcard `*` scope blocking.
-- **New CLI subcommands** (`--json` + exit codes `0` clean, `1` error, `2` finding/drift):
-  - `mcp-tool-guard a2a-audit`
-  - `mcp-tool-guard a2a-pin`
-  - `mcp-tool-guard a2a-verify`
-  - `mcp-tool-guard a2a-delegation-audit`
-- **Example fixtures**: `examples/agent_card_v1.json`, `examples/agent_card_v2_rugpull.json`, `examples/a2a_delegation_escalation.json`.
-- **Test suite**: `tests/test_a2a_guard.py` adding 66 unit & adversarial tests covering JCS edge cases, JWS attacks, SSRF bypasses, skill/artifact poisoning, rug-pull drift, AP2/x402 delegation, and end-to-end CLI flows.
-
-### Changed
-- Bumped package version from `0.2.0` to `0.3.0` while keeping runtime `dependencies = []` (zero third-party runtime dependencies).
+  - **`A2ABreak` Static & Structural Scanner (`A2A-01`..`A2A-07`)**.
 
 ## [0.2.0] - 2026-07-28
 

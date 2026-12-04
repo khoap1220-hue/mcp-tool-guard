@@ -42,10 +42,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import math
 import re
+import socket
+import ssl
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -53,7 +56,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from .a2a_attenuation import CapabilityGrant, verify_attenuation_chain
 from .canonical import diff_canonical_snapshots
@@ -248,6 +251,7 @@ class A2ACardAuditReport:
     signature_checks: tuple[JWSSignatureCheck, ...] = ()
     findings: tuple[A2AFinding, ...] = ()
     reason: str = ""
+    jcs_divergent: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -256,6 +260,7 @@ class A2ACardAuditReport:
             "agent_name": self.agent_name,
             "agent_url": self.agent_url,
             "canonical_digest": self.canonical_digest,
+            "jcs_divergent": self.jcs_divergent,
             "signature_checks": [s.to_dict() for s in self.signature_checks],
             "findings": [f.to_dict() for f in self.findings],
             "reason": self.reason,
@@ -498,6 +503,181 @@ def compute_agent_card_digest(
     """Compute SHA-256 hex digest over the RFC 8785 JCS canonical AgentCard."""
     payload = canonical_agent_card_payload(card, include_signatures=include_signatures)
     return hashlib.sha256(jcs_canonicalize_bytes(payload)).hexdigest()
+
+
+_KNOWN_AGENT_CARD_TOP_KEYS: frozenset[str] = frozenset(
+    {
+        "name",
+        "description",
+        "version",
+        "supportedInterfaces",
+        "provider",
+        "documentationUrl",
+        "capabilities",
+        "securitySchemes",
+        "securityRequirements",
+        "defaultInputModes",
+        "defaultOutputModes",
+        "skills",
+        "signatures",
+        "iconUrl",
+        # Legacy v0.3 keys (detected separately by strict_v1, listed here so unknown-key check
+        # specifically catches unmodeled/injected fields like S4-REJECT-005).
+        "url",
+        "protocolVersion",
+        "preferredTransport",
+        "additionalInterfaces",
+        "supportsAuthenticatedExtendedCard",
+        "security",
+        "authentication",
+        "artifacts",
+    }
+)
+
+_V1_OPTIONAL_CAPABILITY_BOOLS: tuple[str, ...] = (
+    "streaming",
+    "pushNotifications",
+    "extendedAgentCard",
+)
+
+
+def _sdk_clean_empty(value: Any) -> Any:
+    """Replicate ``a2a-python`` ``_clean_empty`` / ``@a2a-js/sdk`` ``cleanEmpty`` behavior."""
+    if isinstance(value, Mapping):
+        cleaned_dict: dict[str, Any] = {}
+        for k, v in value.items():
+            cv = _sdk_clean_empty(v)
+            if cv is None or cv == "" or cv == [] or cv == {}:
+                continue
+            cleaned_dict[str(k)] = cv
+        return cleaned_dict
+    if isinstance(value, (list, tuple)):
+        cleaned_list: list[Any] = []
+        for item in value:
+            ci = _sdk_clean_empty(item)
+            if ci is None or ci == "" or ci == [] or ci == {}:
+                continue
+            cleaned_list.append(ci)
+        return cleaned_list
+    return value
+
+
+def _collect_clean_empty_paths(value: Any, prefix: str = "") -> list[tuple[str, str]]:
+    """Return ``(field_path, reason)`` for values stripped by ``cleanEmpty()``."""
+    hits: list[tuple[str, str]] = []
+    if isinstance(value, Mapping):
+        if len(value) == 0 and prefix:
+            hits.append((prefix, "empty object {}"))
+            return hits
+        for k, v in value.items():
+            sub_path = f"{prefix}.{k}" if prefix else str(k)
+            hits.extend(_collect_clean_empty_paths(v, sub_path))
+    elif isinstance(value, (list, tuple)):
+        if len(value) == 0 and prefix:
+            hits.append((prefix, "empty array []"))
+            return hits
+        for idx, item in enumerate(value):
+            hits.extend(_collect_clean_empty_paths(item, f"{prefix}[{idx}]"))
+    elif value is None and prefix:
+        hits.append((prefix, "null value"))
+    elif value == "" and prefix:
+        hits.append((prefix, 'empty string ""'))
+    return hits
+
+
+def check_cross_sdk_jcs_divergence(card: Mapping[str, Any]) -> list[A2AFinding]:
+    """Detect cross-SDK RFC 8785 JCS canonicalization divergence (`a2aproject/A2A#2122`).
+
+    Flags ``A2A_CROSS_SDK_JCS_DIVERGENCE`` when an ``AgentCard`` contains constructs
+    that cause ``a2a-python`` / ``@a2a-js/sdk`` (ProtoJSON round-trip + ``cleanEmpty()``)
+    to produce different JCS signing bytes than ``a2a-go`` (raw served JSON JCS):
+    1. Empty ``extensions: []``, empty ``SecurityRequirement`` scope lists
+       (``schemes.<id>.list: []`` or ``{}``), or any empty container/string/null stripped
+       by ``cleanEmpty()`` (`a2a-js#627`, `a2a-go#445`).
+    2. Omitted optional ``AgentCapabilities`` booleans (``streaming``,
+       ``pushNotifications``, ``extendedAgentCard``) on A2A v1.0 cards where
+       ProtoJSON presence vs default-emission diverges across SDKs (`a2aproject/A2A#2122`).
+    3. Unknown top-level ``AgentCard`` fields silently dropped during ProtoJSON
+       deserialization before JCS signing (`a2a-tck#261` ``S4-REJECT-005``).
+    """
+    if not isinstance(card, Mapping):
+        raise TypeError("AgentCard must be a JSON object")
+
+    findings: list[A2AFinding] = []
+    unsigned = canonical_agent_card_payload(card, include_signatures=False)
+
+    # 1. cleanEmpty() byte divergence check (a2a-python / @a2a-js/sdk vs a2a-go raw JSON JCS)
+    raw_jcs = jcs_canonicalize_bytes(unsigned)
+    cleaned_obj = _sdk_clean_empty(unsigned)
+    cleaned_jcs = jcs_canonicalize_bytes(cleaned_obj)
+    if raw_jcs != cleaned_jcs:
+        raw_sha = hashlib.sha256(raw_jcs).hexdigest()[:12]
+        clean_sha = hashlib.sha256(cleaned_jcs).hexdigest()[:12]
+        empty_hits = _collect_clean_empty_paths(unsigned)
+        primary_field = empty_hits[0][0] if empty_hits else "agentCard"
+        formatted_hits = ", ".join(f"{p} ({why})" for p, why in empty_hits[:5])
+        if len(empty_hits) > 5:
+            formatted_hits += f", +{len(empty_hits) - 5} more"
+        findings.append(
+            A2AFinding(
+                vector="A2A-01",
+                code="A2A_CROSS_SDK_JCS_DIVERGENCE",
+                severity="MEDIUM",
+                field=primary_field,
+                detail=(
+                    "Cross-SDK RFC 8785 JCS canonicalization divergence (a2aproject/A2A#2122, "
+                    f"a2a-js#627, a2a-go#445): raw JCS sha256={raw_sha}.. != cleanEmpty() JCS "
+                    f"sha256={clean_sha}.. due to {formatted_hits or 'stripped empty fields'}; "
+                    "a2a-python and @a2a-js/sdk strip empty arrays/objects/strings before JWS "
+                    "verification while a2a-go canonicalizes raw served JSON."
+                ),
+            )
+        )
+
+    # 2. Omitted optional AgentCapabilities booleans on A2A v1.0 cards
+    caps = unsigned.get("capabilities")
+    is_legacy_v03 = (
+        isinstance(caps, Mapping) and "stateTransitionHistory" in caps
+    ) or str(unsigned.get("protocolVersion", "")).strip().startswith("0.3")
+    if isinstance(caps, Mapping) and not is_legacy_v03:
+        missing_bools = [
+            bkey for bkey in _V1_OPTIONAL_CAPABILITY_BOOLS if not isinstance(caps.get(bkey), bool)
+        ]
+        if missing_bools:
+            findings.append(
+                A2AFinding(
+                    vector="A2A-01",
+                    code="A2A_CROSS_SDK_JCS_DIVERGENCE",
+                    severity="MEDIUM",
+                    field=f"capabilities.{missing_bools[0]}",
+                    detail=(
+                        "Cross-SDK RFC 8785 JCS canonicalization divergence (a2aproject/A2A#2122): "
+                        f"optional capabilities boolean(s) {missing_bools} omitted or non-boolean; "
+                        "explicitly set streaming, pushNotifications, and extendedAgentCard to "
+                        "true/false so ProtoJSON and raw-JSON JCS verifiers produce identical bytes."
+                    ),
+                )
+            )
+
+    # 3. Unknown top-level AgentCard keys dropped by ProtoJSON (`a2a-tck#261` S4-REJECT-005)
+    unknown_keys = sorted(k for k in unsigned if k not in _KNOWN_AGENT_CARD_TOP_KEYS)
+    if unknown_keys:
+        findings.append(
+            A2AFinding(
+                vector="A2A-01",
+                code="A2A_CROSS_SDK_JCS_DIVERGENCE",
+                severity="HIGH",
+                field=unknown_keys[0],
+                detail=(
+                    "Cross-SDK JCS / ProtoJSON smuggling hazard (a2a-tck#261 S4-REJECT-005): "
+                    f"unknown top-level AgentCard key(s) {unknown_keys} are silently stripped by "
+                    "ProtoJSON SDK verifiers before JWS verification while raw-JSON verifiers "
+                    "hash them."
+                ),
+            )
+        )
+
+    return findings
 
 
 def pin_agent_card(card: Mapping[str, Any]) -> A2ACardPinRecord:
@@ -3264,6 +3444,7 @@ def audit_agent_card(
     require_crypto_verification: bool = True,
     allow_symmetric_jws: bool | None = None,
     strict_v1: bool = False,
+    check_jcs_divergence: bool = True,
     now_epoch: int | None = None,
     webhook_urls: Sequence[str] = (),
     artifacts: Sequence[Mapping[str, Any]] | None = None,
@@ -3301,8 +3482,10 @@ def audit_agent_card(
             )
         )
 
-    # G-11: A2A v1.0 structural schema checks
+    # G-11: A2A v1.0 structural schema checks + cross-SDK JCS divergence (`#2122`)
     findings.extend(_audit_v1_structure(card, strict_v1=strict_v1))
+    jcs_findings = check_cross_sdk_jcs_divergence(card) if check_jcs_divergence else []
+    findings.extend(jcs_findings)
 
     # A2A-01: RFC 7515 JWS signature verification & issuer domain parity
     sig_checks, sig_findings = verify_agent_card_signatures(
@@ -3385,6 +3568,7 @@ def audit_agent_card(
         signature_checks=sig_checks,
         findings=tuple(findings),
         reason=reason,
+        jcs_divergent=any(f.code == "A2A_CROSS_SDK_JCS_DIVERGENCE" for f in findings),
     )
 
 
@@ -3401,6 +3585,7 @@ def audit_agent_card_json(
     require_crypto_verification: bool = True,
     allow_symmetric_jws: bool | None = None,
     strict_v1: bool = False,
+    check_jcs_divergence: bool = True,
     now_epoch: int | None = None,
     webhook_urls: Sequence[str] = (),
     artifacts: Sequence[Mapping[str, Any]] | None = None,
@@ -3420,12 +3605,274 @@ def audit_agent_card_json(
         require_crypto_verification=require_crypto_verification,
         allow_symmetric_jws=allow_symmetric_jws,
         strict_v1=strict_v1,
+        check_jcs_divergence=check_jcs_divergence,
         now_epoch=now_epoch,
         webhook_urls=webhook_urls,
         artifacts=artifacts,
         task_context=task_context,
         extra_findings=parse_findings,
     )
+
+
+# ─── 7B. SSRF-Safe Live Well-Known HTTPS Fetcher (`/.well-known/agent-card.json`) ─
+
+
+class SSRFBlockedError(ValueError):
+    """Raised when a live HTTPS fetch is blocked by SSRF IP pinning or cross-origin redirect."""
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection connecting TCP directly to a pre-verified public IP (anti-DNS-rebinding)."""
+
+    def __init__(
+        self,
+        sni_host: str,
+        *,
+        pinned_ip: str,
+        port: int = 443,
+        timeout: float = 10.0,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
+        super().__init__(
+            sni_host,
+            port=port,
+            timeout=timeout,
+            context=ssl_context or ssl.create_default_context(),
+        )
+        self._sni_host = sni_host
+        self._pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        try:
+            assert self._context is not None
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._sni_host)
+        except Exception:
+            raw_sock.close()
+            raise
+
+
+def _effective_origin(url: str) -> tuple[str, str, int]:
+    parsed = urlparse(url.strip())
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+def normalize_well_known_agent_card_url(url_or_origin: str) -> str:
+    """Normalize an HTTPS origin (e.g. ``https://khoaphan.dev``) to ``/.well-known/agent-card.json``."""
+    raw = url_or_origin.strip()
+    parsed = urlparse(raw)
+    if (parsed.scheme or "").lower() != "https" or not parsed.hostname:
+        # Delegate scheme/host validation to check_url_ssrf_and_tls in fetch caller
+        return raw
+    path = parsed.path or ""
+    if path in {"", "/"} and not parsed.query:
+        base = raw.rstrip("/")
+        return f"{base}/.well-known/agent-card.json"
+    return raw
+
+
+def derive_well_known_jwks_url(url_or_origin: str) -> str:
+    """Derive ``https://<authority>/.well-known/jwks.json`` from an HTTPS origin or card URL."""
+    parsed = urlparse(url_or_origin.strip())
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip()
+    if scheme != "https" or not host:
+        raise SSRFBlockedError(
+            f"Cannot derive HTTPS /.well-known/jwks.json from non-HTTPS URL: {url_or_origin!r}"
+        )
+    host_fmt = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    port_suffix = f":{parsed.port}" if parsed.port and parsed.port != 443 else ""
+    return f"https://{host_fmt}{port_suffix}/.well-known/jwks.json"
+
+
+def resolve_and_verify_public_ips(host: str, port: int = 443) -> list[str]:
+    """Resolve ``host`` via DNS and verify EVERY returned IP is globally routable (non-SSRF)."""
+    clean_host = host.strip().lower().rstrip(".")
+    if not clean_host:
+        raise SSRFBlockedError("Cannot resolve empty hostname")
+
+    if clean_host in _SSRF_BLOCKED_HOSTS or any(
+        clean_host.endswith(sfx) for sfx in _SSRF_BLOCKED_SUFFIXES
+    ):
+        raise SSRFBlockedError(f"SSRF blocked internal/metadata hostname: {host!r}")
+
+    obf = _try_parse_obfuscated_ipv4(clean_host.split("%", 1)[0])
+    if obf is not None and _is_ssrf_ip(obf):
+        raise SSRFBlockedError(f"SSRF blocked obfuscated non-public IPv4 {obf} in {host!r}")
+
+    try:
+        addr_infos = socket.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise OSError(f"DNS resolution failed for {host!r}: {exc}") from exc
+
+    if not addr_infos:
+        raise OSError(f"DNS resolution returned no addresses for {host!r}")
+
+    verified_ips: list[str] = []
+    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
+        ip_raw = str(sockaddr[0]).split("%", 1)[0]
+        ip_obj = ipaddress.ip_address(ip_raw)
+        if _is_ssrf_ip(ip_obj):
+            raise SSRFBlockedError(
+                f"SSRF blocked: {host!r} resolved to non-public IP {ip_obj} "
+                "(loopback/RFC1918/link-local/cloud-metadata/ULA/CGNAT disallowed)"
+            )
+        if ip_raw not in verified_ips:
+            verified_ips.append(ip_raw)
+
+    return verified_ips
+
+
+def fetch_ssrf_safe_https_text(
+    url: str,
+    *,
+    timeout: float = 10.0,
+    max_bytes: int = 2 * 1024 * 1024,
+    max_redirects: int = 3,
+    accept: str = "application/a2a+json, application/a2a-agent-card+json, application/json",
+) -> str:
+    """Fetch an HTTPS JSON document with DNS-pinned SSRF protection & cross-origin 30x blocking.
+
+    Defends directly against ``CVE-2026-90790`` / ``CVE-2026-111761`` (SSRF to loopback,
+    RFC 1918, or cloud IMDS + DNS rebinding TOCTOU) and ``CVE-2026-111763`` / ``111765``
+    (cross-origin HTTP ``30x`` redirect hijacking).
+    """
+    current_url = url.strip()
+    url_findings = check_url_ssrf_and_tls(current_url, field_name="fetch_url")
+    if url_findings:
+        f0 = url_findings[0]
+        raise SSRFBlockedError(f"{f0.code}: {f0.detail}")
+
+    initial_origin = _effective_origin(current_url)
+
+    for _hop in range(max_redirects + 1):
+        parsed = urlparse(current_url)
+        scheme, host, port = _effective_origin(current_url)
+        if scheme != "https" or not host:
+            raise SSRFBlockedError(f"Only HTTPS URLs are permitted for live fetch: {current_url!r}")
+
+        verified_ips = resolve_and_verify_public_ips(host, port)
+        req_target = parsed.path or "/"
+        if parsed.query:
+            req_target = f"{req_target}?{parsed.query}"
+
+        conn = _PinnedHTTPSConnection(
+            host,
+            pinned_ip=verified_ips[0],
+            port=port,
+            timeout=timeout,
+        )
+        try:
+            conn.request(
+                "GET",
+                req_target,
+                headers={
+                    "Accept": accept,
+                    "User-Agent": "mcp-tool-guard/0.5.0 (+https://github.com/khoap1220-hue/mcp-tool-guard)",
+                    "Connection": "close",
+                },
+            )
+            resp = conn.getresponse()
+            status = resp.status
+            if status in {301, 302, 303, 307, 308}:
+                location = resp.getheader("Location") or ""
+                resp.read(1024)
+                if not location.strip():
+                    raise ValueError(f"HTTP {status} redirect missing Location header from {current_url!r}")
+                next_url = urljoin(current_url, location.strip())
+                next_findings = check_url_ssrf_and_tls(next_url, field_name="redirect_url")
+                if next_findings:
+                    nf0 = next_findings[0]
+                    raise SSRFBlockedError(
+                        f"Redirect blocked ({nf0.code}) from {current_url!r} -> {next_url!r}: {nf0.detail}"
+                    )
+                next_origin = _effective_origin(next_url)
+                if next_origin != initial_origin:
+                    raise SSRFBlockedError(
+                        f"Cross-origin HTTP {status} redirect refused: "
+                        f"{current_url!r} -> {next_url!r}"
+                    )
+                current_url = next_url
+                continue
+
+            if status < 200 or status >= 300:
+                resp.read(1024)
+                raise OSError(f"HTTP {status} {resp.reason} when fetching {current_url!r}")
+
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ValueError(
+                    f"Response from {current_url!r} exceeds maximum allowed size ({max_bytes} bytes)"
+                )
+            return body.decode("utf-8")
+        finally:
+            conn.close()
+
+    raise SSRFBlockedError(f"Exceeded maximum same-origin redirects ({max_redirects}) for {url!r}")
+
+
+def audit_live_agent_card(
+    url_or_origin: str,
+    *,
+    auto_jwks: bool = False,
+    jwks: Mapping[str, Any] | None = None,
+    jwks_url: str | None = None,
+    hmac_secret: bytes | str | None = None,
+    public_key_pem: bytes | str | None = None,
+    public_keys_by_kid: Mapping[str, bytes | str] | None = None,
+    revoked_kids: frozenset[str] | set[str] | None = None,
+    trusted_jku_origins: Sequence[str] = (),
+    allow_unsigned: bool = False,
+    require_crypto_verification: bool = True,
+    allow_symmetric_jws: bool | None = None,
+    strict_v1: bool = False,
+    check_jcs_divergence: bool = True,
+    now_epoch: int | None = None,
+    webhook_urls: Sequence[str] = (),
+    timeout: float = 10.0,
+) -> tuple[str, A2ACardAuditReport]:
+    """Fetch a live ``/.well-known/agent-card.json`` (and optional ``jwks.json``) and audit it.
+
+    Returns ``(resolved_card_url, audit_report)``.
+    """
+    resolved_card_url = normalize_well_known_agent_card_url(url_or_origin)
+    raw_card_json = fetch_ssrf_safe_https_text(resolved_card_url, timeout=timeout)
+
+    effective_jwks = jwks
+    if effective_jwks is None and (jwks_url or auto_jwks):
+        target_jwks_url = (
+            jwks_url.strip() if jwks_url else derive_well_known_jwks_url(resolved_card_url)
+        )
+        raw_jwks_json = fetch_ssrf_safe_https_text(
+            target_jwks_url,
+            timeout=timeout,
+            accept="application/jwk-set+json, application/json",
+        )
+        parsed_jwks = json.loads(raw_jwks_json)
+        if not isinstance(parsed_jwks, Mapping):
+            raise ValueError(f"JWKS response from {target_jwks_url!r} must be a JSON object")
+        effective_jwks = parsed_jwks
+
+    report = audit_agent_card_json(
+        raw_card_json,
+        hmac_secret=hmac_secret,
+        public_key_pem=public_key_pem,
+        public_keys_by_kid=public_keys_by_kid,
+        jwks=effective_jwks,
+        revoked_kids=revoked_kids,
+        trusted_jku_origins=trusted_jku_origins,
+        allow_unsigned=allow_unsigned,
+        require_crypto_verification=require_crypto_verification,
+        allow_symmetric_jws=allow_symmetric_jws,
+        strict_v1=strict_v1,
+        check_jcs_divergence=check_jcs_divergence,
+        now_epoch=now_epoch,
+        webhook_urls=webhook_urls,
+    )
+    return resolved_card_url, report
 
 
 # ─── 8. Multi-Hop Delegation & AP2/x402 Mandate Guard (`A2A-06`) ──────────────

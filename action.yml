@@ -1,0 +1,100 @@
+name: "MCP & A2A v1.0 Security Guard"
+author: "Khoa Phan"
+description: >-
+  Zero-dependency GitHub Action auditing A2A v1.0 AgentCards (JCS/JWS/A2ABreak), multi-language A2A
+  SDK lockfiles (11 CVEs + v0.3/v1.0 split-brain), and MCP tools/list definitions with SARIF v2.1.0.
+
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  agent-card:
+    description: "Path to local agent-card.json or live HTTPS origin/URL (e.g. https://khoaphan.dev)."
+    required: false
+    default: ""
+  jwks:
+    description: "Path or HTTPS URL to RFC 7517 JWKS JSON, or 'auto' to fetch /.well-known/jwks.json."
+    required: false
+    default: ""
+  auto-jwks:
+    description: "Automatically fetch /.well-known/jwks.json from the card's HTTPS origin ('true'/'false')."
+    required: false
+    default: "false"
+  allow-unsigned:
+    description: "Allow unsigned AgentCards without flagging A2A_UNSIGNED_CARD ('true'/'false')."
+    required: false
+    default: "false"
+  hmac-secret-env:
+    description: "Optional environment variable name holding an HMAC secret for internal HS256 cards."
+    required: false
+    default: ""
+  public-key:
+    description: "Optional path to a PEM public key file for asymmetric JWS verification."
+    required: false
+    default: ""
+  mcp-config:
+    description: "Optional path to MCP tools/list JSON or Google mcp-toolbox tools.yaml to scan."
+    required: false
+    default: ""
+  scan-lockfiles:
+    description: >-
+      Directory/file path (or 'true'/'false') to scan uv.lock, poetry.lock, requirements*.txt,
+      pyproject.toml, package-lock.json, pnpm-lock.yaml, go.mod, Cargo.lock, and pom.xml for A2A SDK CVEs.
+    required: false
+    default: "true"
+  strict-v1:
+    description: "Enforce strict A2A v1.0 ACTS schema & cross-SDK JCS divergence checks ('true'/'false')."
+    required: false
+    default: "true"
+  sarif-output:
+    description: "Output file path for GitHub Code Scanning SARIF v2.1.0 report."
+    required: false
+    default: "mcp-tool-guard.sarif"
+  fail-on-findings:
+    description: "Fail the workflow step when security findings are detected ('true'/'false')."
+    required: false
+    default: "true"
+  python-version:
+    description: "Python 3.10+ version used by the composite runner."
+    required: false
+    default: "3.12"
+
+outputs:
+  passed:
+    description: "'true' when all enabled checks passed with zero findings, otherwise 'false'."
+    value: ${{ steps.guard.outputs.passed }}
+  findings-count:
+    description: "Total count of security findings across all enabled checks."
+    value: ${{ steps.guard.outputs.findings-count }}
+  sarif-file:
+    description: "Path to the generated SARIF v2.1.0 report file."
+    value: ${{ steps.guard.outputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Run MCP & A2A v1.0 Security Guard
+      id: guard
+      shell: bash
+      env:
+        PYTHONDONTWRITEBYTECODE: "1"
+        PYTHONPATH: ${{ github.action_path }}/src
+        INPUT_AGENT_CARD: ${{ inputs.agent-card }}
+        INPUT_JWKS: ${{ inputs.jwks }}
+        INPUT_AUTO_JWKS: ${{ inputs.auto-jwks }}
+        INPUT_ALLOW_UNSIGNED: ${{ inputs.allow-unsigned }}
+        INPUT_HMAC_SECRET_ENV: ${{ inputs.hmac-secret-env }}
+        INPUT_PUBLIC_KEY: ${{ inputs.public-key }}
+        INPUT_MCP_CONFIG: ${{ inputs.mcp-config }}
+        INPUT_SCAN_LOCKFILES: ${{ inputs.scan-lockfiles }}
+        INPUT_STRICT_V1: ${{ inputs.strict-v1 }}
+        INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: |
+        python -B -m mcp_tool_guard.cli ci-audit --github-summary

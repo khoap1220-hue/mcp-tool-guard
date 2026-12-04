@@ -1,4 +1,4 @@
-"""Command-line interface for mcp-tool-guard."""
+"""Command-line interfaces for ``mcp-tool-guard`` and ``a2a-card-guard``."""
 
 from __future__ import annotations
 
@@ -12,29 +12,119 @@ from typing import Any
 
 from .a2a_attenuation import CapabilityGrant, verify_attenuation_chain
 from .a2a_guard import (
+    A2ACardVerifyReport,
+    _decision_from_findings,
+    _extract_primary_agent_url,
     audit_a2a_delegation,
     audit_agent_card,
+    derive_well_known_jwks_url,
+    fetch_ssrf_safe_https_text,
     load_agent_card_lockfile,
+    normalize_well_known_agent_card_url,
     parse_strict_agent_card_json,
     pin_agent_card,
     save_agent_card_lockfile,
     select_pinned_card_record,
     verify_agent_card_pin,
 )
+from .a2a_sca import scan_a2a_lockfiles
 from .a2a_x402 import BASE_MAINNET_NETWORK, build_agent_card
 from .guard import MCPToolGuard
 from .loader import load_tools_list_file
 from .models import ToolEvaluationDecision
+from .sarif import (
+    SarifIssue,
+    SummaryCheckRow,
+    a2a_findings_to_sarif_issues,
+    build_sarif_report,
+    guess_json_field_line,
+    normalize_sarif_artifact_uri,
+    render_github_step_summary,
+    write_github_step_summary,
+    write_sarif_file,
+)
 from .scanner import scan_tool_definition
 from .stateless import verify_stateless_request_headers
 from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
+
+CLI_VERSION = "0.5.0"
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_REVIEW_REQUIRED = 2
 EXIT_A2A_FINDING = 2
 EXIT_DENIED = 3
+
+
+def _effective_output_format(args: argparse.Namespace) -> str:
+    fmt = str(getattr(args, "format", "") or "").strip().lower()
+    if fmt in {"json", "sarif", "text"}:
+        if getattr(args, "json", False) and fmt == "text":
+            return "json"
+        return fmt
+    return "json" if getattr(args, "json", False) else "text"
+
+
+def _add_reporting_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    p.add_argument(
+        "--format",
+        choices=("text", "json", "sarif"),
+        default="text",
+        help="Output format on stdout: text (default), json, or sarif (SARIF v2.1.0).",
+    )
+    p.add_argument(
+        "--sarif-out",
+        default="",
+        help="Optional file path to write SARIF v2.1.0 report alongside stdout output.",
+    )
+    p.add_argument(
+        "--github-summary",
+        nargs="?",
+        const="auto",
+        default=None,
+        help="Append Markdown scorecard to $GITHUB_STEP_SUMMARY (or explicit file path).",
+    )
+
+
+def _emit_optional_sarif_and_summary(
+    args: argparse.Namespace,
+    *,
+    checks: Sequence[SummaryCheckRow],
+    issues: Sequence[SarifIssue],
+    tool_name: str = "mcp-tool-guard",
+) -> dict[str, Any] | None:
+    fmt = _effective_output_format(args)
+    sarif_out = str(getattr(args, "sarif_out", "") or "").strip()
+    gh_sum = getattr(args, "github_summary", None)
+
+    sarif_doc: dict[str, Any] | None = None
+    if fmt == "sarif" or sarif_out:
+        sarif_doc = build_sarif_report(issues, tool_name=tool_name, tool_version=CLI_VERSION)
+        if sarif_out:
+            write_sarif_file(sarif_doc, sarif_out)
+
+    if gh_sum is not None:
+        md = render_github_step_summary(checks, issues, tool_version=CLI_VERSION)
+        write_github_step_summary(md, gh_sum)
+
+    return sarif_doc
+
+
+def _is_remote_url_input(value: str) -> bool:
+    return "://" in value.strip()
+
+
+def _load_agent_card_input(target: str) -> tuple[str, str]:
+    """Return ``(resolved_display_source, raw_json_text)`` from a file path or HTTPS URL."""
+    cleaned = target.strip()
+    if _is_remote_url_input(cleaned):
+        resolved_url = normalize_well_known_agent_card_url(cleaned)
+        raw_text = fetch_ssrf_safe_https_text(resolved_url)
+        return resolved_url, raw_text
+    p = Path(cleaned)
+    return str(p), p.read_text(encoding="utf-8")
 
 
 def _decision_to_dict(server: str, tool_name: str, dec: ToolEvaluationDecision) -> dict[str, Any]:
@@ -133,9 +223,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         args.lockfile,
         strict_annotations=args.strict_annotations,
     )
+    raw_text = Path(args.input).read_text(encoding="utf-8")
     tools = load_tools_list_file(args.input, default_server=args.server)
+    artifact_uri = normalize_sarif_artifact_uri(str(args.input))
 
     results: list[dict[str, Any]] = []
+    sarif_issues: list[SarifIssue] = []
     seen_keys: set[tuple[str, str]] = set()
     exit_code = EXIT_OK
 
@@ -147,12 +240,31 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             allow_first_sight_pin=False,
         )
         results.append(_decision_to_dict(tool.server_name, tool.name, dec))
+        if dec.decision != "allowed":
+            sev = "CRITICAL" if dec.decision == "denied" else (
+                dec.drift_severity if dec.drift_severity != "NONE" else "HIGH"
+            )
+            rule_code = (
+                "MCP_TOOL_POISONING"
+                if (dec.injection and dec.injection.detected)
+                else f"MCP_{dec.pin_status}"
+            )
+            sarif_issues.append(
+                SarifIssue(
+                    rule_id=rule_code,
+                    vector="MCP-VERIFY",
+                    severity=sev,
+                    artifact_uri=artifact_uri,
+                    field=f"{tool.server_name}/{tool.name}",
+                    message=dec.reason,
+                    line=guess_json_field_line(raw_text, tool.name),
+                )
+            )
         if dec.decision == "denied":
             exit_code = EXIT_DENIED
         elif dec.decision == "human_review" and exit_code < EXIT_REVIEW_REQUIRED:
             exit_code = EXIT_REVIEW_REQUIRED
 
-    # Check if any previously pinned tools for the evaluated server(s) disappeared
     evaluated_servers = {t.server_name.strip() for t in tools} or {args.server.strip()}
     removed_tools = sorted(
         f"{srv}/{tname}"
@@ -163,6 +275,25 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     if args.audit_out:
         guard.audit.write_jsonl(args.audit_out)
 
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="MCP Pin & Drift Verification",
+                target=artifact_uri,
+                passed=(exit_code == EXIT_OK),
+                decision=(
+                    "allowed"
+                    if exit_code == EXIT_OK
+                    else ("denied" if exit_code == EXIT_DENIED else "human_review")
+                ),
+                finding_count=len(sarif_issues),
+                note=f"Evaluated {len(tools)} tool(s) against {Path(args.lockfile).name}",
+            )
+        ],
+        issues=sarif_issues,
+    )
+
     payload = {
         "command": "verify",
         "input": str(Path(args.input)),
@@ -172,7 +303,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         "audit_chain_valid": guard.audit.verify_chain()[0],
         "results": results,
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         for item in results:
@@ -188,10 +323,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    raw_text = Path(args.input).read_text(encoding="utf-8")
     tools = load_tools_list_file(args.input, default_server=args.server)
     trusted = tuple(args.trusted_server or ())
+    artifact_uri = normalize_sarif_artifact_uri(str(args.input))
 
     results: list[dict[str, Any]] = []
+    sarif_issues: list[SarifIssue] = []
     exit_code = EXIT_OK
 
     for tool in tools:
@@ -201,10 +339,38 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if inj.detected:
             status = "POISONED"
             exit_code = EXIT_DENIED
+            sarif_issues.append(
+                SarifIssue(
+                    rule_id="MCP_TOOL_POISONING",
+                    vector="MCP-SCAN",
+                    severity="CRITICAL",
+                    artifact_uri=artifact_uri,
+                    field=f"{tool.server_name}/{tool.name}.{inj.source}",
+                    message=(
+                        f"5-layer scanner flagged layer-{inj.layer} {inj.method} in "
+                        f"{tool.server_name}/{tool.name}.{inj.source} ({inj.pattern!r})"
+                    ),
+                    line=guess_json_field_line(raw_text, tool.name),
+                )
+            )
         elif typo and typo.flagged:
             status = "TYPOSQUAT"
             if exit_code < EXIT_REVIEW_REQUIRED:
                 exit_code = EXIT_REVIEW_REQUIRED
+            sarif_issues.append(
+                SarifIssue(
+                    rule_id="MCP_SERVER_TYPOSQUAT",
+                    vector="MCP-SCAN",
+                    severity="MEDIUM",
+                    artifact_uri=artifact_uri,
+                    field=tool.server_name,
+                    message=(
+                        f"Server {tool.server_name!r} flagged as {typo.reason} vs "
+                        f"trusted server {typo.matched_trusted_server!r}"
+                    ),
+                    line=1,
+                )
+            )
 
         entry: dict[str, Any] = {
             "server": tool.server_name,
@@ -227,6 +393,25 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             }
         results.append(entry)
 
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="MCP 5-Layer Tool Poisoning Scan",
+                target=artifact_uri,
+                passed=(exit_code == EXIT_OK),
+                decision=(
+                    "allowed"
+                    if exit_code == EXIT_OK
+                    else ("denied" if exit_code == EXIT_DENIED else "human_review")
+                ),
+                finding_count=len(sarif_issues),
+                note=f"Scanned {len(tools)} MCP tool definition(s)",
+            )
+        ],
+        issues=sarif_issues,
+    )
+
     payload = {
         "command": "scan",
         "input": str(Path(args.input)),
@@ -234,7 +419,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         "flagged_count": sum(1 for r in results if r["status"] != "CLEAN"),
         "results": results,
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         for item in results:
@@ -255,10 +444,259 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def _add_a2a_key_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--hmac-secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
+    )
+    p.add_argument(
+        "--public-key",
+        default="",
+        help="Optional path to PEM public key for asymmetric JWS verification (if installed).",
+    )
+    p.add_argument(
+        "--jwks",
+        default="",
+        help="Optional file path or HTTPS URL to RFC 7517 JWKS JSON for kid-based verification.",
+    )
+    p.add_argument(
+        "--auto-jwks",
+        action="store_true",
+        help="Fetch /.well-known/jwks.json from the card's HTTPS origin over SSRF-safe socket.",
+    )
+    p.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="Allow unsigned AgentCards without flagging A2A_UNSIGNED_CARD.",
+    )
+    p.add_argument(
+        "--allow-unverified-signature",
+        action="store_true",
+        help="Opt into structural-only JWS checks when no verification key is supplied.",
+    )
+    p.add_argument(
+        "--strict-v1",
+        action="store_true",
+        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
+    )
+    p.add_argument(
+        "--no-jcs-divergence-check",
+        action="store_true",
+        help="Disable cross-SDK RFC 8785 JCS divergence check (a2aproject/A2A#2122).",
+    )
+    p.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+
+
+def _register_a2a_audit_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_a2a_audit = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Run A2A v1.0 & A2ABreak + JWS/JCS audit on a local AgentCard or live HTTPS origin.",
+    )
+    p_a2a_audit.add_argument(
+        "input",
+        help="Path to AgentCard JSON file OR live HTTPS origin/URL (e.g. https://khoaphan.dev).",
+    )
+    _add_a2a_key_args(p_a2a_audit)
+    p_a2a_audit.add_argument(
+        "--webhook-url",
+        action="append",
+        help="Optional pushNotification webhook URL to check for HTTPS/SSRF (repeatable).",
+    )
+    p_a2a_audit.add_argument(
+        "--task-context",
+        default="",
+        help="Optional path to JSON file with taskId/contextId/tenant/clientId for A2A-05.",
+    )
+    _add_reporting_args(p_a2a_audit)
+    p_a2a_audit.set_defaults(func=_cmd_a2a_audit)
+
+
+def _register_a2a_pin_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_a2a_pin = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Audit and pin an A2A v1.0 AgentCard (file or live HTTPS origin) into a JCS lockfile.",
+    )
+    p_a2a_pin.add_argument("input", help="Path to AgentCard JSON file or live HTTPS origin/URL.")
+    p_a2a_pin.add_argument(
+        "-o",
+        "--output",
+        default="a2a-card.lock.json",
+        help="Destination lockfile path (default: a2a-card.lock.json).",
+    )
+    _add_a2a_key_args(p_a2a_pin)
+    p_a2a_pin.add_argument(
+        "--force-write",
+        action="store_true",
+        help="Write lockfile even if A2ABreak audit reports findings.",
+    )
+    p_a2a_pin.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_a2a_pin.set_defaults(func=_cmd_a2a_pin)
+
+
+def _register_a2a_verify_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_a2a_ver = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Verify a local or live HTTPS AgentCard against a pinned JCS lockfile (exit 2 on drift).",
+    )
+    p_a2a_ver.add_argument("input", help="Path to AgentCard JSON file or live HTTPS origin/URL.")
+    p_a2a_ver.add_argument(
+        "-l",
+        "--lockfile",
+        required=True,
+        help="Path to previously generated A2A AgentCard lockfile JSON.",
+    )
+    _add_a2a_key_args(p_a2a_ver)
+    _add_reporting_args(p_a2a_ver)
+    p_a2a_ver.set_defaults(func=_cmd_a2a_verify)
+
+
+def _register_a2a_delegation_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_a2a_del = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Audit multi-hop A2A -> MCP delegation and AP2/x402 payment mandates (A2A-06).",
+    )
+    p_a2a_del.add_argument("input", help="Path to A2A delegation + payment mandate JSON file.")
+    p_a2a_del.add_argument(
+        "--secret-env",
+        default="",
+        help="Optional env var name holding HMAC secret for signed CapabilityGrant chains.",
+    )
+    p_a2a_del.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for expiry checks.",
+    )
+    _add_reporting_args(p_a2a_del)
+    p_a2a_del.set_defaults(func=_cmd_a2a_delegation_audit)
+
+
+def _register_a2a_sca_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_sca = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Scan lockfiles/manifests for 11 A2A SDK CVEs & v0.3/v1.0 split-brain (A2A-08).",
+    )
+    p_sca.add_argument(
+        "target",
+        nargs="?",
+        default=".",
+        help="Directory or manifest/lockfile path to scan (default: current directory).",
+    )
+    p_sca.add_argument(
+        "--agent-card",
+        default="",
+        help="Optional path to agent-card.json for v0.3 <-> v1.0 split-brain verification.",
+    )
+    _add_reporting_args(p_sca)
+    p_sca.set_defaults(func=_cmd_a2a_sca)
+
+
+def _register_agent_card_gen_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    p_card = sub.add_parser(
+        name,
+        aliases=list(aliases),
+        help="Emit a canonical A2A v1.0 /.well-known/agent-card.json (with optional a2a-x402).",
+    )
+    p_card.add_argument("--url", required=True, help="Public HTTPS base URL (or gRPC host:port).")
+    p_card.add_argument("--name", default="mcp-tool-guard", help="Agent name.")
+    p_card.add_argument("--pay-to", default="", help="Optional EVM payTo address for a2a-x402.")
+    p_card.add_argument("--price-usdc", default="0.05", help="Per-call USDC price (default: 0.05).")
+    p_card.add_argument(
+        "--network",
+        default=BASE_MAINNET_NETWORK,
+        help=f"x402 settlement network (default: {BASE_MAINNET_NETWORK}).",
+    )
+    p_card.add_argument(
+        "--legacy-v03",
+        action="store_true",
+        help="Emit legacy A2A v0.3 schema instead of normative A2A v1.0.",
+    )
+    p_card.set_defaults(func=_cmd_agent_card)
+
+
+def _register_ci_audit_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p_ci = sub.add_parser(
+        "ci-audit",
+        help="Composite CI/GitHub Action runner combining A2A card, SCA, and MCP config audits.",
+    )
+    p_ci.add_argument("--agent-card", default="", help="AgentCard path or live HTTPS URL/origin.")
+    p_ci.add_argument("--jwks", default="", help="JWKS file path, HTTPS URL, or 'auto'.")
+    p_ci.add_argument("--auto-jwks", action="store_true", help="Auto-fetch /.well-known/jwks.json.")
+    p_ci.add_argument("--allow-unsigned", action="store_true", help="Allow unsigned AgentCards.")
+    p_ci.add_argument("--strict-v1", action="store_true", help="Enforce strict A2A v1.0 checks.")
+    p_ci.add_argument("--mcp-config", default="", help="Optional MCP tools/list JSON or tools.yaml.")
+    p_ci.add_argument(
+        "--scan-lockfiles",
+        default="",
+        help="Directory/file path (or 'true'/'.') to run A2A SDK SCA lockfile scan.",
+    )
+    p_ci.add_argument("--sarif-out", default="", help="Write unified SARIF v2.1.0 output file.")
+    p_ci.add_argument(
+        "--github-summary",
+        nargs="?",
+        const="auto",
+        default=None,
+        help="Write unified Markdown scorecard to $GITHUB_STEP_SUMMARY (or path).",
+    )
+    p_ci.add_argument(
+        "--no-fail-on-findings",
+        action="store_true",
+        help="Return exit code 0 even when findings are present (report-only mode).",
+    )
+    p_ci.add_argument("--json", action="store_true", help="Emit JSON summary on stdout.")
+    p_ci.set_defaults(func=_cmd_ci_audit)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-tool-guard",
-        description="Pin, verify, and audit MCP tools/list and A2A v1.0 AgentCard definitions.",
+        description="Pin, verify, and audit MCP tools/list, A2A v1.0 AgentCards, and SDK lockfiles.",
+    )
+    parser.add_argument(
+        "-V", "--version", action="version", version=f"%(prog)s {CLI_VERSION}"
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -313,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--audit-out",
         help="Optional path to write the SHA-256 hash-chained audit trail as JSONL.",
     )
-    p_ver.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    _add_reporting_args(p_ver)
     p_ver.set_defaults(func=_cmd_verify)
 
     p_scan = sub.add_parser(
@@ -327,7 +765,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Known trusted server name for typosquatting checks (repeatable).",
     )
-    p_scan.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    _add_reporting_args(p_scan)
     p_scan.set_defaults(func=_cmd_scan)
 
     p_stateless = sub.add_parser(
@@ -351,7 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Audit a Google mcp-toolbox tools.yaml file for SQL interpolation & auth gaps.",
     )
     p_tb.add_argument("input", help="Path to tools.yaml file.")
-    p_tb.add_argument("--json", action="store_true", help="Emit JSON output.")
+    _add_reporting_args(p_tb)
     p_tb.set_defaults(func=_cmd_audit_toolbox)
 
     p_a2a = sub.add_parser(
@@ -379,203 +817,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_a2a.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_a2a.set_defaults(func=_cmd_check_a2a)
 
-    p_card = sub.add_parser(
-        "agent-card",
-        help="Emit a canonical A2A v1.0 /.well-known/agent-card.json (with optional a2a-x402).",
-    )
-    p_card.add_argument("--url", required=True, help="Public HTTPS base URL (or gRPC host:port).")
-    p_card.add_argument("--name", default="mcp-tool-guard", help="Agent name.")
-    p_card.add_argument("--pay-to", default="", help="Optional EVM payTo address for a2a-x402.")
-    p_card.add_argument("--price-usdc", default="0.05", help="Per-call USDC price (default: 0.05).")
-    p_card.add_argument(
-        "--network",
-        default=BASE_MAINNET_NETWORK,
-        help=f"x402 settlement network (default: {BASE_MAINNET_NETWORK}).",
-    )
-    p_card.add_argument(
-        "--legacy-v03",
-        action="store_true",
-        help="Emit legacy A2A v0.3 schema instead of normative A2A v1.0.",
-    )
-    p_card.set_defaults(func=_cmd_agent_card)
+    _register_agent_card_gen_parser(sub, "agent-card")
+    _register_a2a_audit_parser(sub, "a2a-audit")
+    _register_a2a_pin_parser(sub, "a2a-pin")
+    _register_a2a_verify_parser(sub, "a2a-verify")
+    _register_a2a_delegation_parser(sub, "a2a-delegation-audit")
+    _register_a2a_sca_parser(sub, "a2a-sca")
+    _register_ci_audit_parser(sub)
 
-    p_a2a_audit = sub.add_parser(
-        "a2a-audit",
-        help="Run A2A v1.0 & A2ABreak (A2A-01..05) + RFC 7515 JWS audit on an AgentCard JSON.",
-    )
-    p_a2a_audit.add_argument("input", help="Path to A2A v1.0 AgentCard JSON file.")
-    p_a2a_audit.add_argument(
-        "--hmac-secret-env",
-        default="",
-        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
-    )
-    p_a2a_audit.add_argument(
-        "--public-key",
-        default="",
-        help="Optional path to PEM public key for asymmetric JWS verification (if installed).",
-    )
-    p_a2a_audit.add_argument(
-        "--jwks",
-        default="",
-        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
-    )
-    p_a2a_audit.add_argument(
-        "--allow-unsigned",
-        action="store_true",
-        help="Allow unsigned AgentCards without flagging A2A_UNSIGNED_CARD.",
-    )
-    p_a2a_audit.add_argument(
-        "--allow-unverified-signature",
-        action="store_true",
-        help="Opt into structural-only JWS checks when no verification key is supplied.",
-    )
-    p_a2a_audit.add_argument(
-        "--strict-v1",
-        action="store_true",
-        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
-    )
-    p_a2a_audit.add_argument(
-        "--webhook-url",
-        action="append",
-        help="Optional pushNotification webhook URL to check for HTTPS/SSRF (repeatable).",
-    )
-    p_a2a_audit.add_argument(
-        "--task-context",
-        default="",
-        help="Optional path to JSON file with taskId/contextId/tenant/clientId for A2A-05.",
-    )
-    p_a2a_audit.add_argument(
-        "--now",
-        type=int,
-        default=None,
-        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
-    )
-    p_a2a_audit.add_argument("--json", action="store_true", help="Emit JSON output.")
-    p_a2a_audit.set_defaults(func=_cmd_a2a_audit)
+    return parser
 
-    p_a2a_pin = sub.add_parser(
-        "a2a-pin",
-        help="Audit and pin an A2A v1.0 AgentCard into an RFC 8785 JCS SHA-256 lockfile.",
-    )
-    p_a2a_pin.add_argument("input", help="Path to A2A v1.0 AgentCard JSON file.")
-    p_a2a_pin.add_argument(
-        "-o",
-        "--output",
-        default="a2a-card.lock.json",
-        help="Destination lockfile path (default: a2a-card.lock.json).",
-    )
-    p_a2a_pin.add_argument(
-        "--hmac-secret-env",
-        default="",
-        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
-    )
-    p_a2a_pin.add_argument(
-        "--public-key",
-        default="",
-        help="Optional path to PEM public key for asymmetric JWS verification.",
-    )
-    p_a2a_pin.add_argument(
-        "--jwks",
-        default="",
-        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
-    )
-    p_a2a_pin.add_argument(
-        "--allow-unsigned",
-        action="store_true",
-        help="Allow pinning unsigned AgentCards cleanly.",
-    )
-    p_a2a_pin.add_argument(
-        "--allow-unverified-signature",
-        action="store_true",
-        help="Opt into structural-only JWS checks when no verification key is supplied.",
-    )
-    p_a2a_pin.add_argument(
-        "--strict-v1",
-        action="store_true",
-        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
-    )
-    p_a2a_pin.add_argument(
-        "--force-write",
-        action="store_true",
-        help="Write lockfile even if A2ABreak audit reports findings.",
-    )
-    p_a2a_pin.add_argument(
-        "--now",
-        type=int,
-        default=None,
-        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
-    )
-    p_a2a_pin.add_argument("--json", action="store_true", help="Emit JSON output.")
-    p_a2a_pin.set_defaults(func=_cmd_a2a_pin)
 
-    p_a2a_ver = sub.add_parser(
-        "a2a-verify",
-        help="Verify an A2A v1.0 AgentCard against a pinned JCS lockfile (exit 2 on drift).",
+def build_a2a_parser() -> argparse.ArgumentParser:
+    """Build dedicated ``a2a-card-guard`` CLI parser for A2A v1.0 discovery, JWS, JCS & SCA."""
+    parser = argparse.ArgumentParser(
+        prog="a2a-card-guard",
+        description=(
+            "Zero-dependency A2A v1.0 AgentCard JWS/JCS verifier, live Well-Known URL auditor, "
+            "and multi-language A2A SDK vulnerability scanner."
+        ),
     )
-    p_a2a_ver.add_argument("input", help="Path to current/live A2A v1.0 AgentCard JSON file.")
-    p_a2a_ver.add_argument(
-        "-l",
-        "--lockfile",
-        required=True,
-        help="Path to previously generated A2A AgentCard lockfile JSON.",
+    parser.add_argument(
+        "-V", "--version", action="version", version=f"%(prog)s {CLI_VERSION}"
     )
-    p_a2a_ver.add_argument(
-        "--hmac-secret-env",
-        default="",
-        help="Optional env var name holding HMAC secret for HS256/HS384/HS512 JWS verification.",
-    )
-    p_a2a_ver.add_argument(
-        "--public-key",
-        default="",
-        help="Optional path to PEM public key for asymmetric JWS verification.",
-    )
-    p_a2a_ver.add_argument(
-        "--jwks",
-        default="",
-        help="Optional path to RFC 7517 JWKS JSON file for kid-based asymmetric verification.",
-    )
-    p_a2a_ver.add_argument(
-        "--allow-unsigned",
-        action="store_true",
-        help="Allow unsigned AgentCards during verification (pin drift still fails).",
-    )
-    p_a2a_ver.add_argument(
-        "--allow-unverified-signature",
-        action="store_true",
-        help="Opt into structural-only JWS checks when no verification key is supplied.",
-    )
-    p_a2a_ver.add_argument(
-        "--strict-v1",
-        action="store_true",
-        help="Enforce strict A2A v1.0 ACTS required fields and reject deprecated v0.3 fields.",
-    )
-    p_a2a_ver.add_argument(
-        "--now",
-        type=int,
-        default=None,
-        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
-    )
-    p_a2a_ver.add_argument("--json", action="store_true", help="Emit JSON output.")
-    p_a2a_ver.set_defaults(func=_cmd_a2a_verify)
+    sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    p_a2a_del = sub.add_parser(
-        "a2a-delegation-audit",
-        help="Audit multi-hop A2A -> MCP delegation and AP2/x402 payment mandates (A2A-06).",
-    )
-    p_a2a_del.add_argument("input", help="Path to A2A delegation + payment mandate JSON file.")
-    p_a2a_del.add_argument(
-        "--secret-env",
-        default="",
-        help="Optional env var name holding HMAC secret for signed CapabilityGrant chains.",
-    )
-    p_a2a_del.add_argument(
-        "--now",
-        type=int,
-        default=None,
-        help="Optional integer Unix epoch override for expiry checks.",
-    )
-    p_a2a_del.add_argument("--json", action="store_true", help="Emit JSON output.")
-    p_a2a_del.set_defaults(func=_cmd_a2a_delegation_audit)
+    _register_a2a_audit_parser(sub, "audit", aliases=("a2a-audit",))
+    _register_a2a_pin_parser(sub, "pin", aliases=("a2a-pin",))
+    _register_a2a_verify_parser(sub, "verify", aliases=("a2a-verify",))
+    _register_a2a_sca_parser(sub, "sca", aliases=("a2a-sca",))
+    _register_a2a_delegation_parser(sub, "delegation-audit", aliases=("a2a-delegation-audit",))
+    _register_agent_card_gen_parser(sub, "generate", aliases=("agent-card",))
+    _register_ci_audit_parser(sub)
 
     return parser
 
@@ -610,6 +883,33 @@ def _cmd_check_stateless(args: argparse.Namespace) -> int:
 def _cmd_audit_toolbox(args: argparse.Namespace) -> int:
     text = Path(args.input).read_text(encoding="utf-8")
     report = audit_mcp_toolbox_yaml(text)
+    artifact_uri = normalize_sarif_artifact_uri(str(args.input))
+    sarif_issues = [
+        SarifIssue(
+            rule_id=f.code,
+            vector="MCP-TOOLBOX",
+            severity=f.severity,
+            artifact_uri=artifact_uri,
+            field=f"{f.tool_name}.{f.field}",
+            message=f"{f.tool_name}.{f.field}: {f.detail}",
+            line=guess_json_field_line(text, f.tool_name),
+        )
+        for f in report.findings
+    ]
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="Google mcp-toolbox YAML Audit",
+                target=artifact_uri,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=report.reason,
+            )
+        ],
+        issues=sarif_issues,
+    )
     payload = {
         "command": "audit-toolbox",
         "input": str(Path(args.input)),
@@ -628,7 +928,11 @@ def _cmd_audit_toolbox(args: argparse.Namespace) -> int:
         ],
         "reason": report.reason,
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"[{report.decision.upper()}] {report.reason}")
@@ -690,6 +994,9 @@ def _cmd_agent_card(args: argparse.Namespace) -> int:
 
 def _resolve_optional_a2a_keys(
     args: argparse.Namespace,
+    *,
+    resolved_source: str = "",
+    card: dict[str, Any] | None = None,
 ) -> tuple[str | None, str | None, dict[str, Any] | None]:
     hmac_secret: str | None = None
     if getattr(args, "hmac_secret_env", ""):
@@ -701,9 +1008,39 @@ def _resolve_optional_a2a_keys(
     pub_pem: str | None = None
     if getattr(args, "public_key", ""):
         pub_pem = Path(str(args.public_key)).read_text(encoding="utf-8")
+
+    jwks_arg = str(getattr(args, "jwks", "") or "").strip()
+    auto_jwks = bool(getattr(args, "auto_jwks", False)) or jwks_arg.lower() == "auto"
+
     jwks_obj: dict[str, Any] | None = None
-    if getattr(args, "jwks", ""):
-        jwks_obj = _load_json_object(str(args.jwks), "JWKS")
+    if jwks_arg and jwks_arg.lower() != "auto":
+        if _is_remote_url_input(jwks_arg):
+            raw_jwks = fetch_ssrf_safe_https_text(
+                jwks_arg,
+                accept="application/jwk-set+json, application/json",
+            )
+            parsed = json.loads(raw_jwks)
+            if not isinstance(parsed, dict):
+                raise ValueError("JWKS JSON must be a top-level object")
+            jwks_obj = parsed
+        else:
+            jwks_obj = _load_json_object(jwks_arg, "JWKS")
+    elif auto_jwks:
+        origin_ref = (
+            resolved_source
+            if resolved_source.startswith("https://")
+            else (_extract_primary_agent_url(card) if card is not None else "")
+        )
+        jwks_url = derive_well_known_jwks_url(origin_ref)
+        raw_jwks = fetch_ssrf_safe_https_text(
+            jwks_url,
+            accept="application/jwk-set+json, application/json",
+        )
+        parsed = json.loads(raw_jwks)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"JWKS JSON at {jwks_url!r} must be a top-level object")
+        jwks_obj = parsed
+
     return hmac_secret, pub_pem, jwks_obj
 
 
@@ -715,9 +1052,11 @@ def _load_json_object(path_str: str, label: str) -> dict[str, Any]:
 
 
 def _cmd_a2a_audit(args: argparse.Namespace) -> int:
-    raw_text = Path(args.input).read_text(encoding="utf-8")
+    resolved_src, raw_text = _load_agent_card_input(args.input)
     card, parse_findings = parse_strict_agent_card_json(raw_text)
-    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(
+        args, resolved_source=resolved_src, card=card
+    )
     task_ctx = (
         _load_json_object(args.task_context, "TaskContext") if args.task_context else None
     )
@@ -729,17 +1068,44 @@ def _cmd_a2a_audit(args: argparse.Namespace) -> int:
         allow_unsigned=bool(args.allow_unsigned),
         require_crypto_verification=not bool(args.allow_unverified_signature),
         strict_v1=bool(args.strict_v1),
+        check_jcs_divergence=not bool(getattr(args, "no_jcs_divergence_check", False)),
         now_epoch=args.now,
         webhook_urls=tuple(args.webhook_url or ()),
         task_context=task_ctx,
         extra_findings=parse_findings,
     )
+
+    artifact_uri = normalize_sarif_artifact_uri(resolved_src)
+    sarif_issues = a2a_findings_to_sarif_issues(
+        report.findings,
+        default_artifact_uri=artifact_uri,
+        raw_text=raw_text,
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="A2A v1.0 AgentCard JWS/JCS & A2ABreak Audit",
+                target=resolved_src,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=report.reason,
+            )
+        ],
+        issues=sarif_issues,
+    )
+
     payload = {
         "command": "a2a-audit",
-        "input": str(Path(args.input)),
+        "input": resolved_src,
         **report.to_dict(),
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"[{report.decision.upper()}] {report.reason}")
@@ -754,9 +1120,11 @@ def _cmd_a2a_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_a2a_pin(args: argparse.Namespace) -> int:
-    raw_text = Path(args.input).read_text(encoding="utf-8")
+    resolved_src, raw_text = _load_agent_card_input(args.input)
     card, parse_findings = parse_strict_agent_card_json(raw_text)
-    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(
+        args, resolved_source=resolved_src, card=card
+    )
     audit_rep = audit_agent_card(
         card,
         hmac_secret=hmac_secret,
@@ -765,6 +1133,7 @@ def _cmd_a2a_pin(args: argparse.Namespace) -> int:
         allow_unsigned=bool(args.allow_unsigned),
         require_crypto_verification=not bool(args.allow_unverified_signature),
         strict_v1=bool(args.strict_v1),
+        check_jcs_divergence=not bool(getattr(args, "no_jcs_divergence_check", False)),
         now_epoch=args.now,
         extra_findings=parse_findings,
     )
@@ -775,7 +1144,7 @@ def _cmd_a2a_pin(args: argparse.Namespace) -> int:
 
     payload = {
         "command": "a2a-pin",
-        "input": str(Path(args.input)),
+        "input": resolved_src,
         "lockfile": str(Path(args.output)),
         "lockfile_written": write_lockfile,
         "agent_name": rec.agent_name,
@@ -804,11 +1173,13 @@ def _cmd_a2a_pin(args: argparse.Namespace) -> int:
 
 
 def _cmd_a2a_verify(args: argparse.Namespace) -> int:
-    raw_text = Path(args.input).read_text(encoding="utf-8")
+    resolved_src, raw_text = _load_agent_card_input(args.input)
     card, parse_findings = parse_strict_agent_card_json(raw_text)
     records = load_agent_card_lockfile(args.lockfile)
     pinned = select_pinned_card_record(records, card)
-    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(args)
+    hmac_secret, pub_pem, jwks_obj = _resolve_optional_a2a_keys(
+        args, resolved_source=resolved_src, card=card
+    )
     report = verify_agent_card_pin(
         card,
         pinned,
@@ -822,8 +1193,6 @@ def _cmd_a2a_verify(args: argparse.Namespace) -> int:
     )
     if parse_findings:
         combined = tuple(parse_findings) + report.findings
-        from .a2a_guard import A2ACardVerifyReport, _decision_from_findings
-
         report = A2ACardVerifyReport(
             matched=report.matched,
             passed=False,
@@ -836,13 +1205,39 @@ def _cmd_a2a_verify(args: argparse.Namespace) -> int:
             findings=combined,
             reason=f"{report.reason}; raw JSON smuggling finding(s) detected",
         )
+
+    artifact_uri = normalize_sarif_artifact_uri(resolved_src)
+    sarif_issues = a2a_findings_to_sarif_issues(
+        report.findings,
+        default_artifact_uri=artifact_uri,
+        raw_text=raw_text,
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="A2A v1.0 AgentCard Pin Drift Verification",
+                target=resolved_src,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=report.reason,
+            )
+        ],
+        issues=sarif_issues,
+    )
+
     payload = {
         "command": "a2a-verify",
-        "input": str(Path(args.input)),
+        "input": resolved_src,
         "lockfile": str(Path(args.lockfile)),
         **report.to_dict(),
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"[{report.decision.upper()}] {report.reason}")
@@ -854,6 +1249,7 @@ def _cmd_a2a_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_a2a_delegation_audit(args: argparse.Namespace) -> int:
+    raw_text = Path(args.input).read_text(encoding="utf-8")
     bundle = _load_json_object(args.input, "DelegationBundle")
     secret: str | None = None
     if args.secret_env:
@@ -867,12 +1263,38 @@ def _cmd_a2a_delegation_audit(args: argparse.Namespace) -> int:
         hmac_secret=secret,
         now_epoch=args.now,
     )
+
+    artifact_uri = normalize_sarif_artifact_uri(str(args.input))
+    sarif_issues = a2a_findings_to_sarif_issues(
+        report.findings,
+        default_artifact_uri=artifact_uri,
+        raw_text=raw_text,
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="A2A -> MCP & AP2/x402 Delegation Audit",
+                target=artifact_uri,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=report.reason,
+            )
+        ],
+        issues=sarif_issues,
+    )
+
     payload = {
         "command": "a2a-delegation-audit",
         "input": str(Path(args.input)),
         **report.to_dict(),
     }
-    if args.json:
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"[{report.decision.upper()}] {report.reason}")
@@ -881,8 +1303,288 @@ def _cmd_a2a_delegation_audit(args: argparse.Namespace) -> int:
     return EXIT_OK if report.passed else EXIT_A2A_FINDING
 
 
+def _cmd_a2a_sca(args: argparse.Namespace) -> int:
+    card_path = str(getattr(args, "agent_card", "") or "").strip() or None
+    card_obj: dict[str, Any] | None = None
+    if card_path and _is_remote_url_input(card_path):
+        _url, raw_card = _load_agent_card_input(card_path)
+        card_obj, _pf = parse_strict_agent_card_json(raw_card)
+        card_path = None
+
+    report = scan_a2a_lockfiles(
+        args.target,
+        agent_card=card_obj,
+        agent_card_path=card_path,
+    )
+    default_uri = normalize_sarif_artifact_uri(str(args.target))
+    sarif_issues = a2a_findings_to_sarif_issues(
+        report.findings,
+        default_artifact_uri=default_uri,
+        line_overrides=report.line_map,
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="A2A Multi-Language SDK Lockfile & Split-Brain SCA",
+                target=str(args.target),
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=report.reason,
+            )
+        ],
+        issues=sarif_issues,
+    )
+
+    payload = {
+        "command": "a2a-sca",
+        "target": str(args.target),
+        **report.to_dict(),
+    }
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.decision.upper()}] {report.reason}")
+        for f in report.findings:
+            print(f"  - [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+    return EXIT_OK if report.passed else EXIT_A2A_FINDING
+
+
+def _write_github_output(values: dict[str, str]) -> None:
+    gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if not gh_out:
+        return
+    out_path = Path(gh_out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("a", encoding="utf-8") as fh:
+        for k, v in values.items():
+            fh.write(f"{k}={v}\n")
+
+
+def _cmd_ci_audit(args: argparse.Namespace) -> int:
+    """Run unified CI / GitHub Action checks safely without shell-interpolated inputs."""
+    agent_card_in = (
+        str(args.agent_card or os.environ.get("INPUT_AGENT_CARD", "")).strip()
+    )
+    jwks_in = str(args.jwks or os.environ.get("INPUT_JWKS", "")).strip()
+    auto_jwks = bool(args.auto_jwks) or (
+        os.environ.get("INPUT_AUTO_JWKS", "").strip().lower() == "true"
+    )
+    allow_unsigned = bool(args.allow_unsigned) or (
+        os.environ.get("INPUT_ALLOW_UNSIGNED", "").strip().lower() == "true"
+    )
+    strict_v1_env = os.environ.get("INPUT_STRICT_V1", "").strip().lower()
+    strict_v1 = bool(args.strict_v1) or strict_v1_env == "true"
+    mcp_cfg_in = str(args.mcp_config or os.environ.get("INPUT_MCP_CONFIG", "")).strip()
+    sca_in = str(args.scan_lockfiles or os.environ.get("INPUT_SCAN_LOCKFILES", "")).strip()
+    sarif_out = str(args.sarif_out or os.environ.get("INPUT_SARIF_OUTPUT", "")).strip()
+    fail_env = os.environ.get("INPUT_FAIL_ON_FINDINGS", "true").strip().lower()
+    fail_on_findings = (not bool(args.no_fail_on_findings)) and (fail_env != "false")
+
+    check_rows: list[SummaryCheckRow] = []
+    all_issues: list[SarifIssue] = []
+    exit_code = EXIT_OK
+    loaded_card_obj: dict[str, Any] | None = None
+
+    # 1. Optional A2A AgentCard Audit (local path or live HTTPS URL/origin)
+    if agent_card_in:
+        resolved_src, raw_card_text = _load_agent_card_input(agent_card_in)
+        loaded_card_obj, parse_findings = parse_strict_agent_card_json(raw_card_text)
+        ns = argparse.Namespace(
+            hmac_secret_env=os.environ.get("INPUT_HMAC_SECRET_ENV", ""),
+            public_key=os.environ.get("INPUT_PUBLIC_KEY", ""),
+            jwks=jwks_in,
+            auto_jwks=auto_jwks,
+        )
+        hmac_sec, pub_pem, jwks_obj = _resolve_optional_a2a_keys(
+            ns, resolved_source=resolved_src, card=loaded_card_obj
+        )
+        card_rep = audit_agent_card(
+            loaded_card_obj,
+            hmac_secret=hmac_sec,
+            public_key_pem=pub_pem,
+            jwks=jwks_obj,
+            allow_unsigned=allow_unsigned,
+            strict_v1=strict_v1,
+            extra_findings=parse_findings,
+        )
+        card_uri = normalize_sarif_artifact_uri(resolved_src)
+        all_issues.extend(
+            a2a_findings_to_sarif_issues(
+                card_rep.findings, default_artifact_uri=card_uri, raw_text=raw_card_text
+            )
+        )
+        check_rows.append(
+            SummaryCheckRow(
+                check_name="A2A v1.0 AgentCard Audit",
+                target=resolved_src,
+                passed=card_rep.passed,
+                decision=card_rep.decision,
+                finding_count=len(card_rep.findings),
+                note=card_rep.reason,
+            )
+        )
+        if not card_rep.passed and exit_code < EXIT_A2A_FINDING:
+            exit_code = EXIT_A2A_FINDING
+
+    # 2. Optional MCP tools/list JSON or mcp-toolbox YAML scan
+    if mcp_cfg_in:
+        cfg_path = Path(mcp_cfg_in)
+        cfg_text = cfg_path.read_text(encoding="utf-8")
+        cfg_uri = normalize_sarif_artifact_uri(mcp_cfg_in)
+        if cfg_path.suffix.lower() in {".yaml", ".yml"}:
+            tb_rep = audit_mcp_toolbox_yaml(cfg_text)
+            for tf in tb_rep.findings:
+                all_issues.append(
+                    SarifIssue(
+                        rule_id=tf.code,
+                        vector="MCP-TOOLBOX",
+                        severity=tf.severity,
+                        artifact_uri=cfg_uri,
+                        field=f"{tf.tool_name}.{tf.field}",
+                        message=f"{tf.tool_name}.{tf.field}: {tf.detail}",
+                        line=guess_json_field_line(cfg_text, tf.tool_name),
+                    )
+                )
+            check_rows.append(
+                SummaryCheckRow(
+                    check_name="MCP Toolbox YAML Audit",
+                    target=cfg_uri,
+                    passed=tb_rep.passed,
+                    decision=tb_rep.decision,
+                    finding_count=len(tb_rep.findings),
+                    note=tb_rep.reason,
+                )
+            )
+            if tb_rep.decision == "denied":
+                exit_code = EXIT_DENIED
+            elif tb_rep.decision == "human_review" and exit_code < EXIT_REVIEW_REQUIRED:
+                exit_code = EXIT_REVIEW_REQUIRED
+        else:
+            mcp_tools = load_tools_list_file(cfg_path, default_server="default")
+            mcp_flagged = 0
+            for tl in mcp_tools:
+                inj = scan_tool_definition(tl)
+                if inj.detected:
+                    mcp_flagged += 1
+                    exit_code = EXIT_DENIED
+                    all_issues.append(
+                        SarifIssue(
+                            rule_id="MCP_TOOL_POISONING",
+                            vector="MCP-SCAN",
+                            severity="CRITICAL",
+                            artifact_uri=cfg_uri,
+                            field=f"{tl.server_name}/{tl.name}.{inj.source}",
+                            message=(
+                                f"5-layer scanner flagged layer-{inj.layer} {inj.method} "
+                                f"({inj.pattern!r})"
+                            ),
+                            line=guess_json_field_line(cfg_text, tl.name),
+                        )
+                    )
+            check_rows.append(
+                SummaryCheckRow(
+                    check_name="MCP 5-Layer Tool Scan",
+                    target=cfg_uri,
+                    passed=(mcp_flagged == 0),
+                    decision="allowed" if mcp_flagged == 0 else "denied",
+                    finding_count=mcp_flagged,
+                    note=f"Scanned {len(mcp_tools)} MCP tool(s)",
+                )
+            )
+
+    # 3. Optional A2A SDK Lockfile / Manifest SCA (`A2A-08`)
+    if sca_in and sca_in.lower() not in {"false", "0", "no", "off"}:
+        sca_target = "." if sca_in.lower() in {"true", "1", "yes"} else sca_in
+        sca_rep = scan_a2a_lockfiles(sca_target, agent_card=loaded_card_obj)
+        all_issues.extend(
+            a2a_findings_to_sarif_issues(
+                sca_rep.findings,
+                default_artifact_uri=normalize_sarif_artifact_uri(sca_target),
+                line_overrides=sca_rep.line_map,
+            )
+        )
+        check_rows.append(
+            SummaryCheckRow(
+                check_name="A2A Multi-Language SDK SCA",
+                target=sca_target,
+                passed=sca_rep.passed,
+                decision=sca_rep.decision,
+                finding_count=len(sca_rep.findings),
+                note=sca_rep.reason,
+            )
+        )
+        if not sca_rep.passed and exit_code < EXIT_A2A_FINDING:
+            exit_code = EXIT_A2A_FINDING
+
+    if sarif_out:
+        sarif_doc = build_sarif_report(all_issues, tool_version=CLI_VERSION)
+        write_sarif_file(sarif_doc, sarif_out)
+
+    gh_sum = args.github_summary
+    if gh_sum is not None or os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
+        md = render_github_step_summary(check_rows, all_issues, tool_version=CLI_VERSION)
+        write_github_step_summary(md, gh_sum)
+
+    overall_passed = exit_code == EXIT_OK
+    _write_github_output(
+        {
+            "passed": "true" if overall_passed else "false",
+            "findings-count": str(len(all_issues)),
+            "sarif-file": sarif_out,
+        }
+    )
+
+    summary_payload = {
+        "command": "ci-audit",
+        "passed": overall_passed,
+        "findings_count": len(all_issues),
+        "sarif_file": sarif_out,
+        "checks": [
+            {
+                "check": r.check_name,
+                "target": r.target,
+                "passed": r.passed,
+                "decision": r.decision,
+                "finding_count": r.finding_count,
+                "note": r.note,
+            }
+            for r in check_rows
+        ],
+    }
+    if args.json:
+        print(json.dumps(summary_payload, indent=2, ensure_ascii=False))
+    else:
+        for r in check_rows:
+            status = "PASS" if r.passed else r.decision.upper()
+            print(f"[{status}] {r.check_name} ({r.target}): {r.note}")
+        if all_issues:
+            for item in all_issues:
+                print(
+                    f"  - [{item.severity}] ({item.vector}/{item.rule_id}) "
+                    f"{item.artifact_uri}:{item.line}: {item.message}"
+                )
+
+    return EXIT_OK if (overall_passed or not fail_on_findings) else exit_code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def main_a2a(argv: Sequence[str] | None = None) -> int:
+    parser = build_a2a_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))

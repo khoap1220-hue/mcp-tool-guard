@@ -71,7 +71,7 @@ def build_agent_card(
         "Stateless MCP 2026-07-28 header-body consistency, Google mcp-toolbox YAML auditing, "
         "and monotonic A2A capability attenuation."
     ),
-    version: str = "0.4.0",
+    version: str = "0.5.0",
     provider_org: str = "Khoa Phan Engineering",
     provider_url: str = "https://khoaphan.dev/services/",
     protocol_binding: str = "JSONRPC",
@@ -195,8 +195,16 @@ def build_agent_card(
     default_reqs = (
         list(security_requirements)
         if security_requirements is not None
-        else [{"schemes": {"bearerAuth": {"list": []}}}]
+        else [{"schemes": {"bearerAuth": {"list": ["a2a:invoke"]}}}]
     )
+
+    caps_v1: dict[str, Any] = {
+        "streaming": False,
+        "pushNotifications": False,
+        "extendedAgentCard": False,
+    }
+    if extensions:
+        caps_v1["extensions"] = extensions
 
     return {
         "name": name,
@@ -207,12 +215,7 @@ def build_agent_card(
             "organization": provider_org,
             "url": provider_url,
         },
-        "capabilities": {
-            "streaming": False,
-            "pushNotifications": False,
-            "extendedAgentCard": False,
-            "extensions": extensions,
-        },
+        "capabilities": caps_v1,
         "securitySchemes": default_schemes,
         "securityRequirements": default_reqs,
         "defaultInputModes": ["application/json"],
