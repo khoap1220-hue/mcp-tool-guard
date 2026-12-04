@@ -256,7 +256,9 @@ def test_v07_tool_3_audit_a2a_agent_card_s4_reject_005_protojson_smuggling(
     assert err_smug is False
     assert out_smug["passed"] is False
     codes = {f["code"] for f in out_smug["findings"]}
-    assert any("DUAL_CASE" in c or "SNAKE_CASE" in c or "PROTOJSON" in c or "V03" in c for c in codes)
+    assert any(
+        "DUAL_CASE" in c or "SNAKE_CASE" in c or "PROTOJSON" in c or "V03" in c for c in codes
+    )
 
     # SSRF guard via agent_url alias
     err_ssrf, out_ssrf = _call(

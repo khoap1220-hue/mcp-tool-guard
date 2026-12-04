@@ -466,7 +466,9 @@ def verify_a2a_x402_mandate(
 
     violations: list[str] = []
 
-    if max_amount_minor is not None and (not _is_strict_int(max_amount_minor) or max_amount_minor <= 0):
+    if max_amount_minor is not None and (
+        not _is_strict_int(max_amount_minor) or max_amount_minor <= 0
+    ):
         violations.append("INVALID_MAX_AMOUNT_CAP")
 
     if "x402Version" in obj and obj.get("x402Version") != 2:
@@ -519,7 +521,11 @@ def verify_a2a_x402_mandate(
         if clean_allowed and pay_to.lower() not in clean_allowed:
             violations.append("UNAUTHORIZED_PAYEE")
 
-    if "network" in obj and expected_network.strip() and str(obj["network"]).strip() != expected_network.strip():
+    if (
+        "network" in obj
+        and expected_network.strip()
+        and str(obj["network"]).strip() != expected_network.strip()
+    ):
         violations.append("NETWORK_MISMATCH")
 
     if "currency" in obj and expected_currency.strip():
@@ -577,7 +583,11 @@ def verify_a2a_x402_mandate(
             violations.append("REPLAYED_NONCE_DETECTED")
 
     if "x402Version" in obj:
-        sig = str(payload_sub.get("signature") or "").strip() if isinstance(payload_sub, Mapping) else ""
+        sig = (
+            str(payload_sub.get("signature") or "").strip()
+            if isinstance(payload_sub, Mapping)
+            else ""
+        )
         if not sig:
             violations.append("MISSING_PAYMENT_SIGNATURE")
 

@@ -178,7 +178,9 @@ MCP_SECURITY_TOOLS: tuple[dict[str, Any], ...] = (
                 },
                 "jwks": {
                     "type": "string",
-                    "description": "Optional path, HTTPS URL, 'auto', or inline RFC 7517 JWKS JSON.",
+                    "description": (
+                        "Optional path, HTTPS URL, 'auto', or inline RFC 7517 JWKS JSON."
+                    ),
                 },
                 "public_key_path": {
                     "type": "string",
@@ -543,24 +545,36 @@ MCP_SECURITY_RESOURCES: tuple[dict[str, Any], ...] = (
     },
 )
 
-_S4_PROTOJSON_JCS_DOC = """# S4-REJECT-005: Cross-SDK ProtoJSON vs RFC 8785 JCS AgentCard Signing
-
-## 1. Root Cause Across A2A v1.0.1 SDKs
-A2A `v1.0.1` (`a2aproject/A2A`) specifies **RFC 8785 JSON Canonicalization Scheme (JCS)** over the unsigned `AgentCard` JSON object prior to computing JWS (`EdDSA` / `ES256`) signatures (`AgentCard.signatures[*]`). In multi-language deployments (`a2a-python`, `@a2a-js/sdk`, `a2a-go`, `a2a-java`), two critical failure classes arise:
-
-1. **Dual-Case ProtoJSON Key Smuggling (`a2a-tck#261` / `S4-REJECT-005`):**
-   - Protobuf JSON parsers that accept both `camelCase` (`supportedInterfaces`, `securityRequirements`) and `snake_case` (`supported_interfaces`, `security_requirements`) or duplicate JSON keys allow an attacker to sign benign fields under one casing while a permissive downstream parser executes the shadowed key.
-   - **Invariant:** Reject duplicate JSON object keys at parse time (`object_pairs_hook`) and reject any `AgentCard` mixing `snake_case` wire aliases with normative A2A `v1.0.1` `camelCase` fields.
-
-2. **Cross-SDK RFC 8785 JCS Divergence (`A2A#2122`, `a2a-js#627`, `a2a-go#445`):**
-   - Go/Java ProtoJSON serializers may omit default booleans (`streaming: false`) or emit empty arrays (`extensions: []`), altering the canonical JCS byte stream and breaking `Ed25519` JWS verification across SDK boundaries.
-   - **Invariant:** Explicitly populate `capabilities` booleans (`streaming`, `pushNotifications`, `extendedAgentCard`), omit empty `extensions: []`, sort object keys by **UTF-16 code units** (RFC 8785 §3.2.3), and publish verification keys at `https://<origin>/.well-known/jwks.json`.
-
-## 2. Verification Commands & Live References
-- **MCP Tool:** Call `audit_a2a_agent_card` with `target="https://<your-domain>"`, `auto_jwks=true`, `strict_v1=true`.
-- **Interactive Browser & API Validator:** https://khoaphan.dev/a2a-iq/
-- **72h Async A2A v1.0.1 & MCP Security Hardening Sprints (100% written via GitHub PRs/Specs):** https://khoaphan.dev/mcp/
-"""
+_S4_PROTOJSON_JCS_DOC = (
+    "# S4-REJECT-005: Cross-SDK ProtoJSON vs RFC 8785 JCS AgentCard Signing\n\n"
+    "## 1. Root Cause Across A2A v1.0.1 SDKs\n"
+    "A2A `v1.0.1` (`a2aproject/A2A`) specifies **RFC 8785 JSON Canonicalization Scheme (JCS)** "
+    "over the unsigned `AgentCard` JSON object prior to computing JWS (`EdDSA` / `ES256`) "
+    "signatures (`AgentCard.signatures[*]`). In multi-language deployments (`a2a-python`, "
+    "`@a2a-js/sdk`, `a2a-go`, `a2a-java`), two critical failure classes arise:\n\n"
+    "1. **Dual-Case ProtoJSON Key Smuggling (`a2a-tck#261` / `S4-REJECT-005`):**\n"
+    "   - Protobuf JSON parsers that accept both `camelCase` (`supportedInterfaces`, "
+    "`securityRequirements`) and `snake_case` (`supported_interfaces`, `security_requirements`) "
+    "or duplicate JSON keys allow an attacker to sign benign fields under one casing while a "
+    "permissive downstream parser executes the shadowed key.\n"
+    "   - **Invariant:** Reject duplicate JSON object keys at parse time (`object_pairs_hook`) "
+    "and reject any `AgentCard` mixing `snake_case` wire aliases with normative A2A `v1.0.1` "
+    "`camelCase` fields.\n\n"
+    "2. **Cross-SDK RFC 8785 JCS Divergence (`A2A#2122`, `a2a-js#627`, `a2a-go#445`):**\n"
+    "   - Go/Java ProtoJSON serializers may omit default booleans (`streaming: false`) or emit "
+    "empty arrays (`extensions: []`), altering the canonical JCS byte stream and breaking "
+    "`Ed25519` JWS verification across SDK boundaries.\n"
+    "   - **Invariant:** Explicitly populate `capabilities` booleans (`streaming`, "
+    "`pushNotifications`, `extendedAgentCard`), omit empty `extensions: []`, sort object keys "
+    "by **UTF-16 code units** (RFC 8785 §3.2.3), and publish verification keys at "
+    "`https://<origin>/.well-known/jwks.json`.\n\n"
+    "## 2. Verification Commands & Live References\n"
+    "- **MCP Tool:** Call `audit_a2a_agent_card` with `target=\"https://<your-domain>\"`, "
+    "`auto_jwks=true`, `strict_v1=true`.\n"
+    "- **Interactive Browser & API Validator:** https://khoaphan.dev/a2a-iq/\n"
+    "- **72h Async A2A v1.0.1 & MCP Security Hardening Sprints (100% written via GitHub "
+    "PRs/Specs):** https://khoaphan.dev/mcp/\n"
+)
 
 
 def _audit_dangerous_tool_schema(tool: Any) -> list[dict[str, str]]:
@@ -765,7 +779,8 @@ def _handle_check_mcp_pin_drift(args: Mapping[str, Any]) -> dict[str, Any]:
     supplied_baselines = sum(bool(x) for x in (baseline_pins_raw, baseline_tools_raw, lockfile_str))
     if supplied_baselines > 1:
         raise ValueError(
-            "Provide at most one of 'baseline_pins_json', 'baseline_tools_json', or 'lockfile_path'."
+            "Provide at most one of 'baseline_pins_json', 'baseline_tools_json', "
+            "or 'lockfile_path'."
         )
 
     # Mode 1: Stateless SHA-256 baseline pin creation
@@ -961,7 +976,9 @@ def _resolve_jwks_input(
     return None
 
 
-def _run_audit_a2a_agent_card(args: Mapping[str, Any], *, reported_tool_name: str) -> dict[str, Any]:
+def _run_audit_a2a_agent_card(
+    args: Mapping[str, Any], *, reported_tool_name: str
+) -> dict[str, Any]:
     from .a2a_guard import (
         audit_agent_card,
         fetch_ssrf_safe_https_text,
@@ -1244,7 +1261,9 @@ def _handle_verify_a2a_mcp_attenuation(args: Mapping[str, Any]) -> dict[str, Any
 
     p_tools = [str(s).strip() for s in parent_scopes if str(s).strip()]
     c_tools = [str(t).strip() for t in child_tools if str(t).strip()]
-    p_servers = [str(s).strip() for s in (args.get("parent_servers") or ["default"]) if str(s).strip()]
+    p_servers = [
+        str(s).strip() for s in (args.get("parent_servers") or ["default"]) if str(s).strip()
+    ]
     c_servers = [str(s).strip() for s in (args.get("child_servers") or p_servers) if str(s).strip()]
     p_mut = bool(args.get("parent_allow_mutating", False))
     c_mut = bool(args.get("child_allow_mutating", False))
@@ -1280,7 +1299,8 @@ def _handle_verify_a2a_mcp_attenuation(args: Mapping[str, Any]) -> dict[str, Any
         {**child_unsigned, "signature": _sign_payload(child_unsigned, ephemeral_key)}
     )
 
-    target_srv = str(args.get("target_server") or (c_servers[0] if c_servers else "default")).strip()
+    default_srv = c_servers[0] if c_servers else "default"
+    target_srv = str(args.get("target_server") or default_srv).strip()
     target_tool = str(
         args.get("target_tool") or (c_tools[0] if c_tools else "__none__")
     ).strip()
@@ -1314,7 +1334,9 @@ def _handle_verify_a2a_x402_mandate(args: Mapping[str, Any]) -> dict[str, Any]:
     mandate_raw = str(args.get("mandate_json") or "")
     max_cap = args.get("max_amount_minor")
     expected_pay_to = str(args.get("expected_pay_to") or "").strip()
-    allowed_payees = tuple(str(x).strip() for x in (args.get("allowed_payees") or ()) if str(x).strip())
+    allowed_payees = tuple(
+        str(x).strip() for x in (args.get("allowed_payees") or ()) if str(x).strip()
+    )
     expected_net = str(args.get("expected_network") or BASE_MAINNET_NETWORK).strip()
     expected_curr = str(args.get("expected_currency") or "USDC").strip()
     now_epoch = args.get("now_epoch")
