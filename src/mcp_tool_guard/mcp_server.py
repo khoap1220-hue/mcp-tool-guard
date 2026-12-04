@@ -935,7 +935,7 @@ def run_mcp_stdio_server(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Console entrypoint for ``mcp-tool-guard-server`` and ``python -m mcp_tool_guard.mcp_server``."""
+    """Entrypoint for ``mcp-tool-guard-server`` and ``python -m mcp_tool_guard.mcp_server``."""
     args = list(sys.argv[1:] if argv is None else argv)
     if any(flag in args for flag in ("-V", "--version")):
         sys.stdout.write(f"{SERVER_NAME}-server {SERVER_VERSION}\n")
