@@ -15,7 +15,8 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Sequence
+import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -71,7 +72,7 @@ def build_agent_card(
         "Stateless MCP 2026-07-28 header-body consistency, Google mcp-toolbox YAML auditing, "
         "and monotonic A2A capability attenuation."
     ),
-    version: str = "0.6.0",
+    version: str = "0.7.0",
     provider_org: str = "Khoa Phan Engineering",
     provider_url: str = "https://khoaphan.dev/services/",
     protocol_binding: str = "JSONRPC",
@@ -355,4 +356,259 @@ def validate_x402_payment_envelope(
         amount_atomic=amount_raw,
         violations=(),
         reason="x402 v2 payment envelope passed structural and amount invariants",
+    )
+
+
+@dataclass(frozen=True)
+class X402MandateVerificationResult:
+    """Result of verifying an AP2 / x402 HTTP 402 payment mandate."""
+
+    valid: bool
+    decision: str
+    amount_minor: int = 0
+    max_amount_minor: int | None = None
+    pay_to: str = ""
+    network: str = ""
+    currency: str = ""
+    expires_at: int | None = None
+    nonce: str = ""
+    violations: tuple[str, ...] = ()
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "valid": self.valid,
+            "passed": self.valid,
+            "decision": self.decision,
+            "amount_minor": self.amount_minor,
+            "max_amount_minor": self.max_amount_minor,
+            "pay_to": self.pay_to,
+            "network": self.network,
+            "currency": self.currency,
+            "expires_at": self.expires_at,
+            "nonce": self.nonce,
+            "violations": list(self.violations),
+            "reason": self.reason,
+        }
+
+
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def verify_a2a_x402_mandate(
+    mandate: str | Mapping[str, Any],
+    *,
+    max_amount_minor: int | None = None,
+    expected_pay_to: str = "",
+    allowed_payees: Sequence[str] = (),
+    expected_network: str = BASE_MAINNET_NETWORK,
+    expected_currency: str = "USDC",
+    now_epoch: int | None = None,
+    seen_nonces: Sequence[str] | set[str] | frozenset[str] = (),
+) -> X402MandateVerificationResult:
+    """Verify AP2 / x402 HTTP 402 payment mandate caps, payee binding, expiry & nonce safety."""
+    now = int(time.time()) if now_epoch is None else int(now_epoch)
+
+    obj: Mapping[str, Any]
+    if isinstance(mandate, Mapping):
+        obj = mandate
+    elif isinstance(mandate, str):
+        raw = mandate.strip()
+        if not raw:
+            return X402MandateVerificationResult(
+                valid=False,
+                decision="denied",
+                max_amount_minor=max_amount_minor,
+                violations=("EMPTY_PAYMENT_MANDATE",),
+                reason="Empty AP2/x402 payment mandate payload.",
+            )
+        decoded_text = raw
+        if not raw.startswith("{"):
+            try:
+                padded = raw + "=" * (-len(raw) % 4)
+                decoded_text = base64.b64decode(padded, validate=True).decode("utf-8")
+            except Exception:
+                return X402MandateVerificationResult(
+                    valid=False,
+                    decision="denied",
+                    max_amount_minor=max_amount_minor,
+                    violations=("INVALID_BASE64_MANDATE",),
+                    reason="Mandate payload is neither JSON nor valid base64.",
+                )
+        try:
+            parsed = json.loads(decoded_text)
+        except json.JSONDecodeError:
+            return X402MandateVerificationResult(
+                valid=False,
+                decision="denied",
+                max_amount_minor=max_amount_minor,
+                violations=("INVALID_JSON_MANDATE",),
+                reason="Mandate payload is not valid JSON.",
+            )
+        if not isinstance(parsed, Mapping):
+            return X402MandateVerificationResult(
+                valid=False,
+                decision="denied",
+                max_amount_minor=max_amount_minor,
+                violations=("NON_OBJECT_MANDATE",),
+                reason="Mandate payload must be a JSON object.",
+            )
+        obj = parsed
+    else:
+        return X402MandateVerificationResult(
+            valid=False,
+            decision="denied",
+            max_amount_minor=max_amount_minor,
+            violations=("NON_OBJECT_MANDATE",),
+            reason="Mandate payload must be a JSON string or object.",
+        )
+
+    violations: list[str] = []
+
+    if max_amount_minor is not None and (not _is_strict_int(max_amount_minor) or max_amount_minor <= 0):
+        violations.append("INVALID_MAX_AMOUNT_CAP")
+
+    if "x402Version" in obj and obj.get("x402Version") != 2:
+        violations.append("UNSUPPORTED_X402_VERSION")
+
+    # 1. Integer minor-unit amount check (zero IEEE-754 float tolerance)
+    raw_amt = obj.get("amount_minor_units") if "amount_minor_units" in obj else obj.get("amount")
+    amount_minor = 0
+    if raw_amt is None:
+        violations.append("MISSING_AMOUNT_MINOR")
+    elif isinstance(raw_amt, (float, bool)):
+        violations.append("NON_INTEGER_AMOUNT_FORBIDDEN")
+    elif _is_strict_int(raw_amt):
+        amount_minor = int(raw_amt)
+        if amount_minor <= 0:
+            violations.append("NON_POSITIVE_AMOUNT")
+    elif isinstance(raw_amt, str) and re.fullmatch(r"[+-]?\d+", raw_amt.strip()):
+        amount_minor = int(raw_amt.strip())
+        if amount_minor <= 0:
+            violations.append("NON_POSITIVE_AMOUNT")
+    else:
+        violations.append("NON_INTEGER_AMOUNT_FORBIDDEN")
+
+    if (
+        amount_minor > 0
+        and max_amount_minor is not None
+        and _is_strict_int(max_amount_minor)
+        and max_amount_minor > 0
+        and amount_minor > max_amount_minor
+    ):
+        violations.append("AMOUNT_EXCEEDS_MANDATE_CAP")
+
+    # 2. Payee binding & address validation
+    pay_to = str(
+        obj.get("pay_to") or obj.get("payTo") or obj.get("payee") or obj.get("recipient") or ""
+    ).strip()
+    network = str(obj.get("network") or expected_network or "").strip()
+    currency = str(obj.get("currency") or expected_currency or "").strip().upper()
+
+    if not pay_to:
+        violations.append("MISSING_PAYEE_BINDING")
+    elif "*" in pay_to:
+        violations.append("WILDCARD_PAYEE_FORBIDDEN")
+    else:
+        if network.startswith("eip155:") and not _EVM_ADDRESS_RE.match(pay_to):
+            violations.append("INVALID_EVM_PAYEE_ADDRESS")
+        if expected_pay_to.strip() and pay_to.lower() != expected_pay_to.strip().lower():
+            violations.append("PAYEE_MISMATCH")
+        clean_allowed = {p.strip().lower() for p in allowed_payees if str(p).strip()}
+        if clean_allowed and pay_to.lower() not in clean_allowed:
+            violations.append("UNAUTHORIZED_PAYEE")
+
+    if "network" in obj and expected_network.strip() and str(obj["network"]).strip() != expected_network.strip():
+        violations.append("NETWORK_MISMATCH")
+
+    if "currency" in obj and expected_currency.strip():
+        if str(obj["currency"]).strip().upper() != expected_currency.strip().upper():
+            violations.append("CURRENCY_MISMATCH")
+
+    if "asset" in obj and network == BASE_MAINNET_NETWORK:
+        asset_str = str(obj.get("asset") or "").strip()
+        if asset_str and asset_str.lower() != BASE_MAINNET_USDC_ASSET.lower():
+            violations.append("ASSET_MISMATCH")
+
+    # 3. Expiry verification
+    payload_sub = obj.get("payload") if isinstance(obj.get("payload"), Mapping) else {}
+    auth_sub = (
+        payload_sub.get("authorization")
+        if isinstance(payload_sub.get("authorization"), Mapping)
+        else {}
+    )
+    raw_exp = (
+        obj.get("expires_at")
+        if "expires_at" in obj
+        else (
+            obj.get("validBefore")
+            if "validBefore" in obj
+            else auth_sub.get("validBefore")
+        )
+    )
+    expires_at: int | None = None
+    if raw_exp is None:
+        violations.append("MISSING_MANDATE_EXPIRY")
+    elif isinstance(raw_exp, (float, bool)):
+        violations.append("INVALID_MANDATE_EXPIRY")
+    elif _is_strict_int(raw_exp):
+        expires_at = int(raw_exp)
+    elif isinstance(raw_exp, str) and re.fullmatch(r"\d+", raw_exp.strip()):
+        expires_at = int(raw_exp.strip())
+    else:
+        violations.append("INVALID_MANDATE_EXPIRY")
+
+    if expires_at is not None and expires_at <= now:
+        violations.append("MANDATE_EXPIRED")
+
+    # 4. Replay-nonce / idempotency safety
+    nonce = str(
+        obj.get("nonce")
+        or obj.get("idempotency_key")
+        or auth_sub.get("nonce")
+        or ""
+    ).strip()
+    if len(nonce) < 4:
+        violations.append("MISSING_REPLAY_NONCE")
+    else:
+        seen_set = {str(n).strip() for n in seen_nonces if str(n).strip()}
+        if nonce in seen_set:
+            violations.append("REPLAYED_NONCE_DETECTED")
+
+    if "x402Version" in obj:
+        sig = str(payload_sub.get("signature") or "").strip() if isinstance(payload_sub, Mapping) else ""
+        if not sig:
+            violations.append("MISSING_PAYMENT_SIGNATURE")
+
+    if violations:
+        return X402MandateVerificationResult(
+            valid=False,
+            decision="denied",
+            amount_minor=amount_minor,
+            max_amount_minor=max_amount_minor,
+            pay_to=pay_to,
+            network=network,
+            currency=currency,
+            expires_at=expires_at,
+            nonce=nonce,
+            violations=tuple(violations),
+            reason=f"AP2/x402 mandate rejected: {', '.join(violations)}",
+        )
+
+    return X402MandateVerificationResult(
+        valid=True,
+        decision="allowed",
+        amount_minor=amount_minor,
+        max_amount_minor=max_amount_minor,
+        pay_to=pay_to,
+        network=network,
+        currency=currency,
+        expires_at=expires_at,
+        nonce=nonce,
+        violations=(),
+        reason=(
+            f"Verified AP2/x402 mandate ({amount_minor} minor units {currency} -> {pay_to}, "
+            f"nonce={nonce[:12]})"
+        ),
     )

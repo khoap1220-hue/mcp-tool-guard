@@ -2,6 +2,26 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [0.7.0] - 2026-12-04
+
+### Fixed
+- **Critical `.mcpb` External-`cwd` Launcher Fix (`manifest.json` & `mcp_tool_guard_launcher.py`):**
+  - Updated `manifest.json` `server.mcp_config.args` to `["-B", "${__dirname}/mcp_tool_guard_launcher.py"]` and committed `manifest.json`, `mcp_tool_guard_launcher.py`, and `icon.png` (`256x256` RGBA) to `main` so Claude Desktop and external `.mcpb` runners spawn cleanly from any working directory in `< 200ms` with `PYTHONDONTWRITEBYTECODE=1`.
+
+### Added
+- **Expanded 7-Tool A2A `v1.0.1` & MCP Security Suite (`src/mcp_tool_guard/mcp_server.py`):**
+  1. `scan_mcp_tools` — 5-layer MCP tool-poisoning, invisible Unicode, homoglyph, typosquat, and dangerous `$ref`/exec schema audit.
+  2. `check_mcp_pin_drift` — Stateless SHA-256 baseline pin creation and rug-pull drift detector across `(name, description, inputSchema, annotations)`.
+  3. `audit_a2a_agent_card` — Full A2A `v1.0.1` `agent-card.json` + `jwks.json` RFC 8785 JCS / Ed25519 verifier, `a2a-tck#261 S4-REJECT-005` ProtoJSON smuggling detector, and 7-vector A2ABreak audit (inline JSON, local file, or SSRF-pinned HTTPS URL).
+  4. `scan_a2a_lockfile_cves` — 11-CVE A2A & MCP SDK lockfile scanner (`package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `requirements.txt`, `pyproject.toml`, `go.mod`, `go.sum`, `Cargo.lock`, `pom.xml` + inline text mode).
+  5. `verify_a2a_mcp_attenuation` — Monotonic scope and capability attenuation verifier preventing A2A -> MCP confused-deputy privilege escalation.
+  6. `verify_a2a_x402_mandate` — AP2 / `x402` HTTP 402 payment mandate validator enforcing integer minor-unit caps, payee binding, expiry, and replay-nonce safety.
+  7. `export_security_sarif` — OASIS `SARIF 2.1.0` and `$GITHUB_STEP_SUMMARY` exporter across all scan/audit payloads.
+- **MCP `prompts/list`, `prompts/get`, `resources/list` & `resources/read`:**
+  - Added 3 guided prompts (`audit-live-a2a-agent`, `audit-mcp-server-tools`, `verify-x402-delegation-chain`) and 2 embedded resources (`a2a-guard://advisories/2026-a2a-mcp-cves`, `a2a-guard://spec/s4-reject-005-protojson-jcs`).
+- **PEP 562 Lazy Package Exports (`src/mcp_tool_guard/__init__.py`):**
+  - Deferred submodule loading until first attribute access, cutting cold `stdio` MCP boot latency by `>3.5x` (`< 200ms` external-`cwd` boot).
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

@@ -286,6 +286,7 @@ _MANIFEST_FILENAMES: frozenset[str] = frozenset(
         "package.json",
         "pnpm-lock.yaml",
         "go.mod",
+        "go.sum",
         "Cargo.lock",
         "pom.xml",
     }
@@ -1129,14 +1130,48 @@ def _parse_pom_xml(text: str, *, source_file: str) -> list[ScannedDependency]:
     return deps
 
 
-def parse_manifest_file(
-    path: str | Path, *, display_path: str | None = None
+def _parse_go_sum(text: str, *, source_file: str) -> list[ScannedDependency]:
+    deps: list[ScannedDependency] = []
+    seen: set[tuple[str, str]] = set()
+    for idx, raw_line in enumerate(text.splitlines(), start=1):
+        clean = raw_line.strip()
+        if not clean or clean.startswith("#"):
+            continue
+        parts = clean.split()
+        if len(parts) < 3:
+            continue
+        mod_path = parts[0].strip()
+        ver_token = parts[1].strip()
+        if ver_token.endswith("/go.mod"):
+            ver_token = ver_token[: -len("/go.mod")]
+        clean_ver = ver_token.lstrip("vV").split("+incompatible", 1)[0]
+        if not mod_path or not clean_ver or (mod_path, clean_ver) in seen:
+            continue
+        seen.add((mod_path, clean_ver))
+        deps.append(
+            ScannedDependency(
+                ecosystem="golang",
+                name=mod_path,
+                version_spec=ver_token,
+                resolved_version=clean_ver,
+                is_exact_lock=True,
+                source_file=source_file,
+                line=idx,
+            )
+        )
+    return deps
+
+
+def parse_manifest_text(
+    text: str,
+    *,
+    filename: str,
+    display_path: str | None = None,
 ) -> list[ScannedDependency]:
-    """Parse a supported lockfile or package manifest into normalized dependency records."""
-    p = Path(path)
+    """Parse inline manifest/lockfile text into normalized dependency records."""
+    p = Path(filename)
     name = p.name
-    label = display_path or str(p).replace("\\", "/")
-    text = p.read_text(encoding="utf-8")
+    label = display_path or filename.replace("\\", "/")
 
     if name in {"uv.lock", "poetry.lock"}:
         return _parse_toml_package_blocks(text, ecosystem="pypi", source_file=label)
@@ -1154,11 +1189,23 @@ def parse_manifest_file(
         return _parse_pnpm_lock_yaml(text, source_file=label)
     if name == "go.mod":
         return _parse_go_mod(text, source_file=label)
+    if name == "go.sum":
+        return _parse_go_sum(text, source_file=label)
     if name == "pom.xml":
         return _parse_pom_xml(text, source_file=label)
     if p.parent.name == "requirements" and name.endswith(".txt"):
         return _parse_requirements_txt(text, source_file=label)
     raise ValueError(f"Unsupported manifest/lockfile format: {name}")
+
+
+def parse_manifest_file(
+    path: str | Path, *, display_path: str | None = None
+) -> list[ScannedDependency]:
+    """Parse a supported lockfile or package manifest into normalized dependency records."""
+    p = Path(path)
+    label = display_path or str(p).replace("\\", "/")
+    text = p.read_text(encoding="utf-8")
+    return parse_manifest_text(text, filename=str(p), display_path=label)
 
 
 # ─── Advisory Matching & Framework Split-Brain Evaluation ─────────────────────
@@ -1304,6 +1351,40 @@ def scan_a2a_lockfiles(
         lbl = _rel_label(mp)
         scanned_labels.append(lbl)
         all_deps.extend(parse_manifest_file(mp, display_path=lbl))
+
+    return _evaluate_scanned_dependencies(
+        all_deps,
+        scanned_labels=scanned_labels,
+        card_obj=card_obj,
+        card_label=card_label,
+    )
+
+
+def scan_a2a_lockfile_text(
+    text: str,
+    *,
+    filename: str,
+    agent_card: Mapping[str, Any] | None = None,
+    card_label: str = "agent-card.json",
+) -> A2ASCAReport:
+    """Scan an inline lockfile/manifest string for all 11 A2A SDK CVEs & split-brain."""
+    label = filename.replace("\\", "/")
+    deps = parse_manifest_text(text, filename=filename, display_path=label)
+    return _evaluate_scanned_dependencies(
+        deps,
+        scanned_labels=[label],
+        card_obj=agent_card,
+        card_label=card_label,
+    )
+
+
+def _evaluate_scanned_dependencies(
+    all_deps: Sequence[ScannedDependency],
+    *,
+    scanned_labels: Sequence[str],
+    card_obj: Mapping[str, Any] | None,
+    card_label: str,
+) -> A2ASCAReport:
 
     findings: list[A2AFinding] = []
     line_map: dict[int, int] = {}

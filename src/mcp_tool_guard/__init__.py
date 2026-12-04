@@ -2,171 +2,324 @@
 
 from __future__ import annotations
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
-from .a2a_attenuation import (
-    GENESIS_GRANT_DIGEST,
-    AttenuationVerificationResult,
-    CapabilityGrant,
-    attenuate_grant,
-    mint_root_grant,
-    verify_attenuation_chain,
-)
-from .a2a_guard import (
-    A2A_LOCKFILE_SCHEMA_VERSION,
-    A2A_PINNED_CRITICAL_FIELDS,
-    ALLOWED_JWS_ALGORITHMS,
-    DANGEROUS_PART_MEDIA_TYPES,
-    VALID_CORE_PROTOCOL_BINDINGS,
-    A2ACardAuditReport,
-    A2ACardPinRecord,
-    A2ACardVerifyReport,
-    A2ADelegationAuditReport,
-    A2AFinding,
-    A2ASeverity,
-    JWSSignatureCheck,
-    SSRFBlockedError,
-    audit_a2a_delegation,
-    audit_a2a_parts,
-    audit_a2a_task_context,
-    audit_agent_card,
-    audit_agent_card_json,
-    audit_live_agent_card,
-    canonical_agent_card_payload,
-    check_cross_sdk_jcs_divergence,
-    check_url_ssrf_and_tls,
-    compute_agent_card_digest,
-    derive_well_known_jwks_url,
-    fetch_ssrf_safe_https_text,
-    jcs_canonicalize_bytes,
-    jcs_canonicalize_str,
-    load_agent_card_lockfile,
-    normalize_well_known_agent_card_url,
-    parse_strict_agent_card_json,
-    pin_agent_card,
-    resolve_and_verify_public_ips,
-    save_agent_card_lockfile,
-    select_pinned_card_record,
-    sign_agent_card_hs256,
-    verify_agent_card_pin,
-    verify_agent_card_signatures,
-)
-from .a2a_sca import (
-    A2A_SDK_ADVISORIES,
-    A2AAdvisory,
-    A2ASCAReport,
-    ScannedDependency,
-    compare_versions,
-    parse_manifest_file,
-    scan_a2a_lockfiles,
-)
-from .a2a_x402 import (
-    BASE_MAINNET_NETWORK,
-    BASE_MAINNET_USDC_ASSET,
-    USDC_DECIMALS,
-    X402PaymentCheck,
-    build_agent_card,
-    build_x402_payment_required,
-    usdc_to_atomic_units,
-    validate_x402_payment_envelope,
-)
-from .audit import AuditLog
-from .canonical import (
-    canonical_json_bytes,
-    canonical_tool_payload,
-    compute_tool_pin_hash,
-    diff_canonical_snapshots,
-    normalize_prose_whitespace,
-)
-from .guard import LOCKFILE_SCHEMA_VERSION, MCPToolGuard
-from .loader import load_tools_list_file, parse_tools_list_payload
-from .models import (
-    AnnotationLoosening,
-    AuditEntry,
-    DriftReport,
-    DriftSeverity,
-    InjectionResult,
-    MCPToolDefinition,
-    PinRecord,
-    PolicyDecision,
-    ToolEvaluationDecision,
-    TyposquatFinding,
-)
-from .policy import (
-    RESTRICTIVE_ANNOTATION_HINTS,
-    analyze_drift,
-    apply_annotation_policy,
-    detect_annotation_loosenings,
-    strictest_decision,
-)
-from .sarif import (
-    DEFAULT_HELP_URI,
-    SARIF_SCHEMA_URL,
-    SARIF_VERSION,
-    SarifIssue,
-    SummaryCheckRow,
-    a2a_findings_to_sarif_issues,
-    build_sarif_report,
-    normalize_sarif_artifact_uri,
-    render_github_step_summary,
-    write_github_step_summary,
-    write_sarif_file,
-)
-from .scanner import (
-    damerau_levenshtein,
-    damerau_levenshtein_bounded,
-    decode_unicode_tags,
-    has_unicode_tag_smuggling,
-    normalize_confusables,
-    scan_text,
-    scan_tool_definition,
-)
-from .stateless import (
-    NAMED_MCP_METHODS,
-    ReplicaConsensusResult,
-    StatelessHeaderCheckResult,
-    verify_replica_consensus,
-    verify_stateless_request_headers,
-)
-from .toolbox_audit import (
-    TaskHandleCheckResult,
-    ToolboxAuditReport,
-    ToolboxFinding,
-    audit_mcp_toolbox_yaml,
-    issue_task_handle_binding,
-    scan_mcp_app_metadata,
-    verify_task_handle_binding,
-)
-from .typosquat import check_server_typosquat, server_skeleton
-
 if TYPE_CHECKING:
+    from .a2a_attenuation import (
+        GENESIS_GRANT_DIGEST,
+        AttenuationVerificationResult,
+        CapabilityGrant,
+        attenuate_grant,
+        mint_root_grant,
+        verify_attenuation_chain,
+    )
+    from .a2a_guard import (
+        A2A_LOCKFILE_SCHEMA_VERSION,
+        A2A_PINNED_CRITICAL_FIELDS,
+        ALLOWED_JWS_ALGORITHMS,
+        DANGEROUS_PART_MEDIA_TYPES,
+        VALID_CORE_PROTOCOL_BINDINGS,
+        A2ACardAuditReport,
+        A2ACardPinRecord,
+        A2ACardVerifyReport,
+        A2ADelegationAuditReport,
+        A2AFinding,
+        A2ASeverity,
+        JWSSignatureCheck,
+        SSRFBlockedError,
+        audit_a2a_delegation,
+        audit_a2a_parts,
+        audit_a2a_task_context,
+        audit_agent_card,
+        audit_agent_card_json,
+        audit_live_agent_card,
+        canonical_agent_card_payload,
+        check_cross_sdk_jcs_divergence,
+        check_url_ssrf_and_tls,
+        compute_agent_card_digest,
+        derive_well_known_jwks_url,
+        fetch_ssrf_safe_https_text,
+        jcs_canonicalize_bytes,
+        jcs_canonicalize_str,
+        load_agent_card_lockfile,
+        normalize_well_known_agent_card_url,
+        parse_strict_agent_card_json,
+        pin_agent_card,
+        resolve_and_verify_public_ips,
+        save_agent_card_lockfile,
+        select_pinned_card_record,
+        sign_agent_card_hs256,
+        verify_agent_card_pin,
+        verify_agent_card_signatures,
+    )
+    from .a2a_sca import (
+        A2A_SDK_ADVISORIES,
+        A2AAdvisory,
+        A2ASCAReport,
+        ScannedDependency,
+        compare_versions,
+        parse_manifest_file,
+        parse_manifest_text,
+        scan_a2a_lockfile_text,
+        scan_a2a_lockfiles,
+    )
+    from .a2a_x402 import (
+        BASE_MAINNET_NETWORK,
+        BASE_MAINNET_USDC_ASSET,
+        USDC_DECIMALS,
+        X402MandateVerificationResult,
+        X402PaymentCheck,
+        build_agent_card,
+        build_x402_payment_required,
+        usdc_to_atomic_units,
+        validate_x402_payment_envelope,
+        verify_a2a_x402_mandate,
+    )
+    from .audit import AuditLog
+    from .canonical import (
+        canonical_json_bytes,
+        canonical_tool_payload,
+        compute_tool_pin_hash,
+        diff_canonical_snapshots,
+        normalize_prose_whitespace,
+    )
+    from .guard import LOCKFILE_SCHEMA_VERSION, MCPToolGuard
+    from .loader import load_tools_list_file, parse_tools_list_payload
     from .mcp_server import (
         DEFAULT_PROTOCOL_VERSION,
+        MCP_SECURITY_PROMPTS,
+        MCP_SECURITY_RESOURCES,
         MCP_SECURITY_TOOLS,
         SUPPORTED_PROTOCOL_VERSIONS,
         MCPStdioServer,
         run_mcp_stdio_server,
     )
+    from .models import (
+        AnnotationLoosening,
+        AuditEntry,
+        DriftReport,
+        DriftSeverity,
+        InjectionResult,
+        MCPToolDefinition,
+        PinRecord,
+        PolicyDecision,
+        ToolEvaluationDecision,
+        TyposquatFinding,
+    )
+    from .policy import (
+        RESTRICTIVE_ANNOTATION_HINTS,
+        analyze_drift,
+        apply_annotation_policy,
+        detect_annotation_loosenings,
+        strictest_decision,
+    )
+    from .sarif import (
+        DEFAULT_HELP_URI,
+        SARIF_SCHEMA_URL,
+        SARIF_VERSION,
+        SarifIssue,
+        SummaryCheckRow,
+        a2a_findings_to_sarif_issues,
+        build_sarif_report,
+        normalize_sarif_artifact_uri,
+        render_github_step_summary,
+        write_github_step_summary,
+        write_sarif_file,
+    )
+    from .scanner import (
+        damerau_levenshtein,
+        damerau_levenshtein_bounded,
+        decode_unicode_tags,
+        has_unicode_tag_smuggling,
+        normalize_confusables,
+        scan_text,
+        scan_tool_definition,
+    )
+    from .stateless import (
+        NAMED_MCP_METHODS,
+        ReplicaConsensusResult,
+        StatelessHeaderCheckResult,
+        verify_replica_consensus,
+        verify_stateless_request_headers,
+    )
+    from .toolbox_audit import (
+        TaskHandleCheckResult,
+        ToolboxAuditReport,
+        ToolboxFinding,
+        audit_mcp_toolbox_yaml,
+        issue_task_handle_binding,
+        scan_mcp_app_metadata,
+        verify_task_handle_binding,
+    )
+    from .typosquat import check_server_typosquat, server_skeleton
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
-_LAZY_MCP_SERVER_EXPORTS: frozenset[str] = frozenset(
-    {
+_SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
+    "a2a_attenuation": (
+        "GENESIS_GRANT_DIGEST",
+        "AttenuationVerificationResult",
+        "CapabilityGrant",
+        "attenuate_grant",
+        "mint_root_grant",
+        "verify_attenuation_chain",
+    ),
+    "a2a_guard": (
+        "A2A_LOCKFILE_SCHEMA_VERSION",
+        "A2A_PINNED_CRITICAL_FIELDS",
+        "ALLOWED_JWS_ALGORITHMS",
+        "DANGEROUS_PART_MEDIA_TYPES",
+        "VALID_CORE_PROTOCOL_BINDINGS",
+        "A2ACardAuditReport",
+        "A2ACardPinRecord",
+        "A2ACardVerifyReport",
+        "A2ADelegationAuditReport",
+        "A2AFinding",
+        "A2ASeverity",
+        "JWSSignatureCheck",
+        "SSRFBlockedError",
+        "audit_a2a_delegation",
+        "audit_a2a_parts",
+        "audit_a2a_task_context",
+        "audit_agent_card",
+        "audit_agent_card_json",
+        "audit_live_agent_card",
+        "canonical_agent_card_payload",
+        "check_cross_sdk_jcs_divergence",
+        "check_url_ssrf_and_tls",
+        "compute_agent_card_digest",
+        "derive_well_known_jwks_url",
+        "fetch_ssrf_safe_https_text",
+        "jcs_canonicalize_bytes",
+        "jcs_canonicalize_str",
+        "load_agent_card_lockfile",
+        "normalize_well_known_agent_card_url",
+        "parse_strict_agent_card_json",
+        "pin_agent_card",
+        "resolve_and_verify_public_ips",
+        "save_agent_card_lockfile",
+        "select_pinned_card_record",
+        "sign_agent_card_hs256",
+        "verify_agent_card_pin",
+        "verify_agent_card_signatures",
+    ),
+    "a2a_sca": (
+        "A2A_SDK_ADVISORIES",
+        "A2AAdvisory",
+        "A2ASCAReport",
+        "ScannedDependency",
+        "compare_versions",
+        "parse_manifest_file",
+        "parse_manifest_text",
+        "scan_a2a_lockfile_text",
+        "scan_a2a_lockfiles",
+    ),
+    "a2a_x402": (
+        "BASE_MAINNET_NETWORK",
+        "BASE_MAINNET_USDC_ASSET",
+        "USDC_DECIMALS",
+        "X402MandateVerificationResult",
+        "X402PaymentCheck",
+        "build_agent_card",
+        "build_x402_payment_required",
+        "usdc_to_atomic_units",
+        "validate_x402_payment_envelope",
+        "verify_a2a_x402_mandate",
+    ),
+    "audit": ("AuditLog",),
+    "canonical": (
+        "canonical_json_bytes",
+        "canonical_tool_payload",
+        "compute_tool_pin_hash",
+        "diff_canonical_snapshots",
+        "normalize_prose_whitespace",
+    ),
+    "guard": ("LOCKFILE_SCHEMA_VERSION", "MCPToolGuard"),
+    "loader": ("load_tools_list_file", "parse_tools_list_payload"),
+    "mcp_server": (
         "DEFAULT_PROTOCOL_VERSION",
+        "MCP_SECURITY_PROMPTS",
+        "MCP_SECURITY_RESOURCES",
         "MCP_SECURITY_TOOLS",
         "SUPPORTED_PROTOCOL_VERSIONS",
         "MCPStdioServer",
         "run_mcp_stdio_server",
-    }
-)
+    ),
+    "models": (
+        "AnnotationLoosening",
+        "AuditEntry",
+        "DriftReport",
+        "DriftSeverity",
+        "InjectionResult",
+        "MCPToolDefinition",
+        "PinRecord",
+        "PolicyDecision",
+        "ToolEvaluationDecision",
+        "TyposquatFinding",
+    ),
+    "policy": (
+        "RESTRICTIVE_ANNOTATION_HINTS",
+        "analyze_drift",
+        "apply_annotation_policy",
+        "detect_annotation_loosenings",
+        "strictest_decision",
+    ),
+    "sarif": (
+        "DEFAULT_HELP_URI",
+        "SARIF_SCHEMA_URL",
+        "SARIF_VERSION",
+        "SarifIssue",
+        "SummaryCheckRow",
+        "a2a_findings_to_sarif_issues",
+        "build_sarif_report",
+        "normalize_sarif_artifact_uri",
+        "render_github_step_summary",
+        "write_github_step_summary",
+        "write_sarif_file",
+    ),
+    "scanner": (
+        "damerau_levenshtein",
+        "damerau_levenshtein_bounded",
+        "decode_unicode_tags",
+        "has_unicode_tag_smuggling",
+        "normalize_confusables",
+        "scan_text",
+        "scan_tool_definition",
+    ),
+    "stateless": (
+        "NAMED_MCP_METHODS",
+        "ReplicaConsensusResult",
+        "StatelessHeaderCheckResult",
+        "verify_replica_consensus",
+        "verify_stateless_request_headers",
+    ),
+    "toolbox_audit": (
+        "TaskHandleCheckResult",
+        "ToolboxAuditReport",
+        "ToolboxFinding",
+        "audit_mcp_toolbox_yaml",
+        "issue_task_handle_binding",
+        "scan_mcp_app_metadata",
+        "verify_task_handle_binding",
+    ),
+    "typosquat": ("check_server_typosquat", "server_skeleton"),
+}
+
+_ATTR_TO_SUBMODULE: dict[str, str] = {
+    sym: submod for submod, symbols in _SUBMODULE_EXPORTS.items() for sym in symbols
+}
 
 
 def __getattr__(name: str) -> Any:
-    if name in _LAZY_MCP_SERVER_EXPORTS:
-        from . import mcp_server
-
-        return getattr(mcp_server, name)
+    submod_name = _ATTR_TO_SUBMODULE.get(name)
+    if submod_name is not None:
+        mod = importlib.import_module(f".{submod_name}", __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "A2A_LOCKFILE_SCHEMA_VERSION",
@@ -180,6 +333,8 @@ __all__ = [
     "DEFAULT_PROTOCOL_VERSION",
     "GENESIS_GRANT_DIGEST",
     "LOCKFILE_SCHEMA_VERSION",
+    "MCP_SECURITY_PROMPTS",
+    "MCP_SECURITY_RESOURCES",
     "MCP_SECURITY_TOOLS",
     "NAMED_MCP_METHODS",
     "RESTRICTIVE_ANNOTATION_HINTS",
@@ -221,6 +376,7 @@ __all__ = [
     "ToolboxAuditReport",
     "ToolboxFinding",
     "TyposquatFinding",
+    "X402MandateVerificationResult",
     "X402PaymentCheck",
     "__version__",
     "a2a_findings_to_sarif_issues",
@@ -265,6 +421,7 @@ __all__ = [
     "normalize_sarif_artifact_uri",
     "normalize_well_known_agent_card_url",
     "parse_manifest_file",
+    "parse_manifest_text",
     "parse_strict_agent_card_json",
     "parse_tools_list_payload",
     "pin_agent_card",
@@ -272,6 +429,7 @@ __all__ = [
     "resolve_and_verify_public_ips",
     "run_mcp_stdio_server",
     "save_agent_card_lockfile",
+    "scan_a2a_lockfile_text",
     "scan_a2a_lockfiles",
     "scan_mcp_app_metadata",
     "scan_text",
@@ -282,6 +440,7 @@ __all__ = [
     "strictest_decision",
     "usdc_to_atomic_units",
     "validate_x402_payment_envelope",
+    "verify_a2a_x402_mandate",
     "verify_agent_card_pin",
     "verify_agent_card_signatures",
     "verify_attenuation_chain",

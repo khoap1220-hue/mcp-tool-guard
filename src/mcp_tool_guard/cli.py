@@ -48,7 +48,7 @@ from .stateless import verify_stateless_request_headers
 from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
 
-CLI_VERSION = "0.6.0"
+CLI_VERSION = "0.7.0"
 
 EXIT_OK = 0
 EXIT_ERROR = 1

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.6.0"
-description = "Zero-dependency MCP & A2A v1.0 security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): built-in 6-tool stdio MCP server, live Well-Known JCS/JWS auditing, cross-SDK JCS divergence check, 11-CVE multi-language A2A SDK lockfile scanner, SARIF v2.1.0, AP2/x402 payee guard, and 5-layer tool-poisoning scan."
+version = "0.7.0"
+description = "Zero-dependency MCP & A2A v1.0.1 security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): built-in 7-tool stdio MCP server with prompts & resources, live Well-Known JCS/JWKS auditing, 11-CVE lockfile SCA, monotonic capability attenuation, AP2/x402 mandate guard, SARIF v2.1.0, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

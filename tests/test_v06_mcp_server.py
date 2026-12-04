@@ -51,12 +51,13 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _HMAC_SECRET = "v06-mcp-server-test-hmac-secret"
 
 _EXPECTED_TOOL_OPEN_WORLD: dict[str, bool] = {
-    "guard_scan_mcp_tools": False,
-    "guard_verify_mcp_pins": False,
-    "a2a_audit_agent_card": True,
-    "a2a_check_jcs_divergence": False,
-    "a2a_scan_lockfiles_sca": False,
-    "guard_audit_mcp_toolbox": False,
+    "scan_mcp_tools": False,
+    "check_mcp_pin_drift": False,
+    "audit_a2a_agent_card": True,
+    "scan_a2a_lockfile_cves": False,
+    "verify_a2a_mcp_attenuation": False,
+    "verify_a2a_x402_mandate": False,
+    "export_security_sarif": False,
 }
 
 
@@ -129,9 +130,9 @@ def _call_tool(
 
 
 def test_version_and_zero_runtime_dependencies_locked() -> None:
-    assert __version__ == "0.6.0"
+    assert __version__ == "0.7.0"
     pyproject_text = (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.6.0"' in pyproject_text
+    assert 'version = "0.7.0"' in pyproject_text
     assert "dependencies = []" in pyproject_text
     assert 'mcp-tool-guard-server = "mcp_tool_guard.mcp_server:main"' in pyproject_text
 
@@ -161,7 +162,7 @@ def test_protocol_negotiation_2025_2024_and_unknown_fallback() -> None:
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == expected
-        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.6.0"}
+        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.7.0"}
         assert srv.initialized is True
 
 
@@ -177,7 +178,7 @@ def test_notifications_ping_resources_prompts_and_exact_6_readonly_tools() -> No
     assert ping == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
     res_list = srv.handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
-    assert res_list == {"jsonrpc": "2.0", "id": 3, "result": {"resources": []}}
+    assert res_list is not None and len(res_list["result"]["resources"]) == 2
 
     res_tpl = srv.handle_message(
         {"jsonrpc": "2.0", "id": 4, "method": "resources/templates/list"}
@@ -185,13 +186,13 @@ def test_notifications_ping_resources_prompts_and_exact_6_readonly_tools() -> No
     assert res_tpl == {"jsonrpc": "2.0", "id": 4, "result": {"resourceTemplates": []}}
 
     prm_list = srv.handle_message({"jsonrpc": "2.0", "id": 5, "method": "prompts/list"})
-    assert prm_list == {"jsonrpc": "2.0", "id": 5, "result": {"prompts": []}}
+    assert prm_list is not None and len(prm_list["result"]["prompts"]) == 3
 
     tools_resp = srv.handle_message({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})
     assert tools_resp is not None
     tools = tools_resp["result"]["tools"]
-    assert len(tools) == 6
-    assert len(MCP_SECURITY_TOOLS) == 6
+    assert len(tools) == 7
+    assert len(MCP_SECURITY_TOOLS) == 7
     assert [t["name"] for t in tools] == list(_EXPECTED_TOOL_OPEN_WORLD.keys())
 
     for tool in tools:
@@ -521,14 +522,14 @@ def test_in_memory_stdio_loop_supports_content_length_and_newline_frames() -> No
 
     raw_out = stdout_buf.getvalue()
     assert raw_out.startswith(b"Content-Length:")
-    assert b'"resources":[]' in raw_out
+    assert b'"resources":[' in raw_out
 
 
 def test_server_main_cli_version_and_help(capsys: Any) -> None:
     assert server_main(["--version"]) == 0
-    assert "mcp-tool-guard-server 0.6.0" in capsys.readouterr().out
+    assert "mcp-tool-guard-server 0.7.0" in capsys.readouterr().out
     assert server_main(["--help"]) == 0
-    assert "6 read-only" in capsys.readouterr().out
+    assert "7 read-only" in capsys.readouterr().out
 
 
 def test_real_subprocess_stdio_handshake_module_and_cli_serve() -> None:
@@ -585,7 +586,7 @@ def test_real_subprocess_stdio_handshake_module_and_cli_serve() -> None:
         r_init, r_list, r_call = (json.loads(ln) for ln in lines)
         assert r_init["id"] == 1
         assert r_init["result"]["protocolVersion"] == "2025-03-26"
-        assert len(r_list["result"]["tools"]) == 6
+        assert len(r_list["result"]["tools"]) == 7
         assert r_call["result"]["isError"] is False
         scan_res = json.loads(r_call["result"]["content"][0]["text"])
         assert scan_res["passed"] is True
@@ -617,7 +618,7 @@ def test_svg_assets_valid_xml_and_marketplace_branding() -> None:
     if server_json_path.exists():
         srv_meta = json.loads(server_json_path.read_text(encoding="utf-8"))
         assert srv_meta["name"] == "io.github.khoap1220-hue/mcp-tool-guard"
-        assert srv_meta["version"] == "0.6.0"
+        assert srv_meta["version"] == "0.7.0"
         assert len(srv_meta["description"]) <= 98
         pkg = srv_meta["packages"][0]
         assert pkg["registryType"] == "mcpb"

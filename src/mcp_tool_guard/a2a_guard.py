@@ -3772,7 +3772,7 @@ def fetch_ssrf_safe_https_text(
                 headers={
                     "Accept": accept,
                     "User-Agent": (
-                        "mcp-tool-guard/0.6.0 (+https://github.com/khoap1220-hue/mcp-tool-guard)"
+                        "mcp-tool-guard/0.7.0 (+https://github.com/khoap1220-hue/mcp-tool-guard)"
                     ),
                     "Connection": "close",
                 },

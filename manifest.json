@@ -1,0 +1,115 @@
+{
+  "manifest_version": "0.2",
+  "name": "mcp-tool-guard",
+  "display_name": "MCP & A2A v1.0.1 Security Guard",
+  "version": "0.7.0",
+  "description": "Zero-dep MCP & A2A v1.0.1 security server: 7 tools, 3 prompts, 2 resources, JCS/JWKS, SCA & x402.",
+  "long_description": "Zero-dependency Python 3.10+ MCP & A2A v1.0.1 security guardrails server exposing 7 strictly read-only tools (5-layer MCP tool-poisoning & dangerous-schema scanner, stateless SHA-256 baseline pin & rug-pull drift detector, live SSRF-pinned A2A v1.0.1 AgentCard + JWKS Ed25519/JCS & S4-REJECT-005 verifier, 11-CVE multi-language lockfile scanner, monotonic A2A->MCP capability attenuation verifier, AP2/x402 payment mandate validator, and OASIS SARIF v2.1.0 exporter), 3 slash prompts, and 2 built-in security advisory/spec resources.",
+  "author": {
+    "name": "Khoa Phan",
+    "email": "khoa@khoaphan.dev",
+    "url": "https://khoaphan.dev/mcp/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/khoap1220-hue/mcp-tool-guard.git"
+  },
+  "homepage": "https://khoaphan.dev/a2a-iq/",
+  "documentation": "https://khoaphan.dev/mcp/",
+  "support": "https://github.com/khoap1220-hue/mcp-tool-guard/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "a2a",
+    "security",
+    "tool-poisoning",
+    "rug-pull",
+    "jcs",
+    "jwks",
+    "x402",
+    "sarif"
+  ],
+  "server": {
+    "type": "python",
+    "entry_point": "mcp_tool_guard_launcher.py",
+    "mcp_config": {
+      "command": "python",
+      "args": [
+        "-B",
+        "${__dirname}/mcp_tool_guard_launcher.py"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "scan_mcp_tools",
+      "description": "5-layer MCP tool-poisoning, invisible Unicode, homoglyph, typosquat & dangerous-schema audit."
+    },
+    {
+      "name": "check_mcp_pin_drift",
+      "description": "Stateless SHA-256 baseline pin creation and rug-pull drift detector across tool definitions."
+    },
+    {
+      "name": "audit_a2a_agent_card",
+      "description": "Full A2A v1.0.1 agent-card.json + jwks.json RFC 8785 JCS / Ed25519, S4-REJECT-005 & A2ABreak audit."
+    },
+    {
+      "name": "scan_a2a_lockfile_cves",
+      "description": "11-CVE A2A & MCP SDK dependency lockfile scanner across Python, JS/TS, Go, Rust, and Java."
+    },
+    {
+      "name": "verify_a2a_mcp_attenuation",
+      "description": "Monotonic scope & capability attenuation verifier preventing A2A -> MCP confused-deputy escalation."
+    },
+    {
+      "name": "verify_a2a_x402_mandate",
+      "description": "AP2 / x402 HTTP 402 payment mandate validator enforcing integer minor-unit caps, payee, expiry & nonce."
+    },
+    {
+      "name": "export_security_sarif",
+      "description": "Convert scan and audit findings into GitHub Code Scanning OASIS SARIF v2.1.0 JSON."
+    }
+  ],
+  "prompts": [
+    {
+      "name": "audit-live-a2a-agent",
+      "description": "Audit a live HTTPS A2A v1.0.1 agent card and /.well-known/jwks.json endpoint.",
+      "arguments": [
+        "agent_url"
+      ],
+      "text": "Audit the live A2A v1.0.1 agent at ${arguments.agent_url} using audit_a2a_agent_card (auto_jwks=true, strict_v1=true) and export findings via export_security_sarif."
+    },
+    {
+      "name": "audit-mcp-server-tools",
+      "description": "Scan MCP tools/list definitions for 5-layer prompt injection and mint SHA-256 baseline pins.",
+      "arguments": [
+        "tools_json"
+      ],
+      "text": "Scan ${arguments.tools_json} with scan_mcp_tools and mint canonical SHA-256 baseline pins with check_mcp_pin_drift."
+    },
+    {
+      "name": "verify-x402-delegation-chain",
+      "description": "Verify monotonic A2A -> MCP capability narrowing and integer minor-unit x402 spend caps.",
+      "arguments": [
+        "parent_scopes",
+        "child_tools",
+        "max_amount_minor"
+      ],
+      "text": "Verify monotonic A2A -> MCP scope narrowing from ${arguments.parent_scopes} to ${arguments.child_tools} via verify_a2a_mcp_attenuation and enforce x402 cap ${arguments.max_amount_minor} via verify_a2a_x402_mandate."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.10"
+    }
+  }
+}

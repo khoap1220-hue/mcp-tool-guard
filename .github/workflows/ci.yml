@@ -70,7 +70,7 @@ jobs:
           fi
           mcp-tool-guard agent-card --url https://guard.example.com --name guard >/dev/null
           mcp-tool-guard-server --version
-          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | mcp-tool-guard serve | grep -q "guard_scan_mcp_tools"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | mcp-tool-guard serve | grep -q "scan_mcp_tools"
 
       - name: Smoke-test composite GitHub Action (action.yml)
         if: matrix.python-version == '3.12'
