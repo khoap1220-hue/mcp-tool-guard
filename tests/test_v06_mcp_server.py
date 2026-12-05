@@ -58,6 +58,7 @@ _EXPECTED_TOOL_OPEN_WORLD: dict[str, bool] = {
     "verify_a2a_mcp_attenuation": False,
     "verify_a2a_x402_mandate": False,
     "export_security_sarif": False,
+    "audit_pqc_readiness": False,
 }
 
 
@@ -130,9 +131,9 @@ def _call_tool(
 
 
 def test_version_and_zero_runtime_dependencies_locked() -> None:
-    assert __version__ == "0.7.0"
+    assert __version__ == "0.8.0"
     pyproject_text = (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.7.0"' in pyproject_text
+    assert 'version = "0.8.0"' in pyproject_text
     assert "dependencies = []" in pyproject_text
     assert 'mcp-tool-guard-server = "mcp_tool_guard.mcp_server:main"' in pyproject_text
 
@@ -162,7 +163,7 @@ def test_protocol_negotiation_2025_2024_and_unknown_fallback() -> None:
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == expected
-        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.7.0"}
+        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.8.0"}
         assert srv.initialized is True
 
 
@@ -191,8 +192,8 @@ def test_notifications_ping_resources_prompts_and_exact_6_readonly_tools() -> No
     tools_resp = srv.handle_message({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})
     assert tools_resp is not None
     tools = tools_resp["result"]["tools"]
-    assert len(tools) == 7
-    assert len(MCP_SECURITY_TOOLS) == 7
+    assert len(tools) == 8
+    assert len(MCP_SECURITY_TOOLS) == 8
     assert [t["name"] for t in tools] == list(_EXPECTED_TOOL_OPEN_WORLD.keys())
 
     for tool in tools:
@@ -527,9 +528,9 @@ def test_in_memory_stdio_loop_supports_content_length_and_newline_frames() -> No
 
 def test_server_main_cli_version_and_help(capsys: Any) -> None:
     assert server_main(["--version"]) == 0
-    assert "mcp-tool-guard-server 0.7.0" in capsys.readouterr().out
+    assert "mcp-tool-guard-server 0.8.0" in capsys.readouterr().out
     assert server_main(["--help"]) == 0
-    assert "7 read-only" in capsys.readouterr().out
+    assert "8 read-only" in capsys.readouterr().out
 
 
 def test_real_subprocess_stdio_handshake_module_and_cli_serve() -> None:
@@ -586,7 +587,7 @@ def test_real_subprocess_stdio_handshake_module_and_cli_serve() -> None:
         r_init, r_list, r_call = (json.loads(ln) for ln in lines)
         assert r_init["id"] == 1
         assert r_init["result"]["protocolVersion"] == "2025-03-26"
-        assert len(r_list["result"]["tools"]) == 7
+        assert len(r_list["result"]["tools"]) == 8
         assert r_call["result"]["isError"] is False
         scan_res = json.loads(r_call["result"]["content"][0]["text"])
         assert scan_res["passed"] is True
@@ -618,7 +619,7 @@ def test_svg_assets_valid_xml_and_marketplace_branding() -> None:
     if server_json_path.exists():
         srv_meta = json.loads(server_json_path.read_text(encoding="utf-8"))
         assert srv_meta["name"] == "io.github.khoap1220-hue/mcp-tool-guard"
-        assert srv_meta["version"] == "0.7.0"
+        assert srv_meta["version"] == "0.8.0"
         assert len(srv_meta["description"]) <= 98
         pkg = srv_meta["packages"][0]
         assert pkg["registryType"] == "mcpb"

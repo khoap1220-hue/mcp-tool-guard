@@ -161,7 +161,7 @@ def build_sarif_report(
     issues: Sequence[SarifIssue],
     *,
     tool_name: str = "mcp-tool-guard",
-    tool_version: str = "0.7.0",
+    tool_version: str = "0.8.0",
     help_uri: str = DEFAULT_HELP_URI,
 ) -> dict[str, Any]:
     """Construct a valid OASIS / GitHub Code Scanning SARIF v2.1.0 JSON document."""
@@ -265,7 +265,7 @@ def render_github_step_summary(
     checks: Sequence[SummaryCheckRow],
     issues: Sequence[SarifIssue],
     *,
-    tool_version: str = "0.7.0",
+    tool_version: str = "0.8.0",
     help_uri: str = DEFAULT_HELP_URI,
 ) -> str:
     """Render a concise GitHub Actions ``$GITHUB_STEP_SUMMARY`` Markdown scorecard."""

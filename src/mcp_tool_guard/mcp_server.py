@@ -1,16 +1,17 @@
-"""Zero-dependency JSON-RPC 2.0 ``stdio`` MCP server for ``mcp-tool-guard`` (``v0.7.0``).
+"""Zero-dependency JSON-RPC 2.0 ``stdio`` MCP server for ``mcp-tool-guard`` (``v0.8.0``).
 
-Exposes 7 strictly read-only A2A ``v1.0.1`` & MCP security auditing tools, 3 guided slash
-prompts, and 2 built-in reference resources over standard Model Context Protocol ``stdio``
-transport with ``0`` external runtime dependencies:
+Exposes 8 strictly read-only A2A ``v1.0.1``, Post-Quantum (NIST FIPS 205), & MCP security
+auditing tools, 3 guided slash prompts, and 2 built-in reference resources over standard
+Model Context Protocol ``stdio`` transport with ``0`` external runtime dependencies:
 
 1. ``scan_mcp_tools``              — 5-layer MCP tool-poisoning, Unicode/homoglyph & schema audit.
 2. ``check_mcp_pin_drift``         — Stateless SHA-256 baseline pin & rug-pull drift detector.
-3. ``audit_a2a_agent_card``        — Full A2A v1.0.1 JCS/Ed25519, S4-REJECT-005 & A2ABreak audit.
+3. ``audit_a2a_agent_card``        — Full A2A v1.0.1 JCS/Ed25519/SLH-DSA, S4-REJECT-005 & A2ABreak.
 4. ``scan_a2a_lockfile_cves``      — 11-CVE A2A & MCP SDK multi-ecosystem lockfile scanner.
 5. ``verify_a2a_mcp_attenuation``  — Monotonic scope & capability attenuation verifier.
 6. ``verify_a2a_x402_mandate``     — AP2 / x402 HTTP 402 integer-cap, payee, expiry & nonce guard.
 7. ``export_security_sarif``       — Convert scan/audit findings into GitHub SARIF v2.1.0 JSON.
+8. ``audit_pqc_readiness``         — NIST FIPS 205 SLH-DSA-SHA2-128f & Gidney-2025/NIS2 PQC audit.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 SERVER_NAME = "mcp-tool-guard"
-SERVER_VERSION = "0.7.0"
+SERVER_VERSION = "0.8.0"
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
@@ -422,6 +423,54 @@ MCP_SECURITY_TOOLS: tuple[dict[str, Any], ...] = (
         },
         "annotations": _readonly_annotations(
             title="OASIS SARIF 2.1.0 Security Findings Exporter",
+            open_world=False,
+        ),
+    },
+    {
+        "name": "audit_pqc_readiness",
+        "description": (
+            "Post-Quantum Cryptography readiness auditor (Gidney-2025 RSA-2048 <1M noisy qubits, "
+            "Shor ECC, Grover symmetric bounds, EU NIS2 / NIST CNSA 2.0) with pure-stdlib "
+            "NIST FIPS 205 SLH-DSA-SHA2-128f + Dual Hybrid EdDSA RFC 8785 JCS verification."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Local file path to an A2A agent-card.json or jwks.json file.",
+                },
+                "card_json": {
+                    "type": "string",
+                    "description": "Inline AgentCard, JWKS, or cipher-policy JSON string.",
+                },
+                "jwks_path": {
+                    "type": "string",
+                    "description": "Optional local file path to RFC 7517 / RFC 9864 jwks.json.",
+                },
+                "jwks_json": {
+                    "type": "string",
+                    "description": "Optional inline JWKS JSON string for SLH-DSA/EdDSA check.",
+                },
+                "symmetric_algorithms": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional symmetric/hash primitives (e.g. AES-256-GCM, SHA-1).",
+                },
+                "allow_unverified_signature": {
+                    "type": "boolean",
+                    "description": "Allow structural-only inspection when no JWKS is supplied.",
+                    "default": False,
+                },
+                "now_epoch": {
+                    "type": "integer",
+                    "description": "Optional deterministic Unix timestamp for exp/nbf checks.",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": _readonly_annotations(
+            title="NIST FIPS 205 SLH-DSA & Post-Quantum Readiness Auditor",
             open_world=False,
         ),
     },
@@ -1569,8 +1618,64 @@ def _handle_export_security_sarif(args: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _handle_audit_pqc_readiness(args: Mapping[str, Any]) -> dict[str, Any]:
+    from .pqc_guard import audit_pqc_readiness
+
+    path_str = str(args.get("path") or "").strip()
+    card_json = str(args.get("card_json") or "").strip()
+    jwks_path = str(args.get("jwks_path") or "").strip()
+    jwks_json = str(args.get("jwks_json") or "").strip()
+    sym_algs = tuple(
+        str(x).strip() for x in (args.get("symmetric_algorithms") or ()) if str(x).strip()
+    )
+
+    if path_str and card_json:
+        raise ValueError("Provide at most one of 'path' or 'card_json'.")
+    if jwks_path and jwks_json:
+        raise ValueError("Provide at most one of 'jwks_path' or 'jwks_json'.")
+    if not path_str and not card_json and not sym_algs:
+        raise ValueError("Provide 'path', 'card_json', or 'symmetric_algorithms'.")
+    if path_str.lower().startswith(("http://", "https://")) or jwks_path.lower().startswith(
+        ("http://", "https://")
+    ):
+        raise ValueError(
+            "audit_pqc_readiness is offline/deterministic (openWorldHint=false); "
+            "pass a local file path or inline JSON."
+        )
+
+    if path_str:
+        target_in: Any = Path(path_str)
+        src_label = str(Path(path_str))
+    elif card_json:
+        target_in = card_json
+        src_label = "<inline:card_json>"
+    else:
+        target_in = {"symmetric_algorithms": list(sym_algs)}
+        src_label = "<inline:symmetric_algorithms>"
+        sym_algs = ()
+
+    jwks_in: Any = None
+    if jwks_path:
+        jwks_in = Path(jwks_path)
+    elif jwks_json:
+        jwks_in = jwks_json
+
+    rep = audit_pqc_readiness(
+        target_in,
+        jwks=jwks_in,
+        symmetric_algorithms=sym_algs,
+        require_crypto_verification=not bool(args.get("allow_unverified_signature", False)),
+        now_epoch=args.get("now_epoch"),
+    )
+    return {
+        "tool": "audit_pqc_readiness",
+        "source": src_label,
+        **rep.to_dict(),
+    }
+
+
 _TOOL_DISPATCH: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
-    # Canonical v0.7.0 7-tool suite
+    # Canonical v0.8.0 8-tool suite
     "scan_mcp_tools": _handle_scan_mcp_tools,
     "check_mcp_pin_drift": _handle_check_mcp_pin_drift,
     "audit_a2a_agent_card": _handle_audit_a2a_agent_card,
@@ -1578,6 +1683,7 @@ _TOOL_DISPATCH: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "verify_a2a_mcp_attenuation": _handle_verify_a2a_mcp_attenuation,
     "verify_a2a_x402_mandate": _handle_verify_a2a_x402_mandate,
     "export_security_sarif": _handle_export_security_sarif,
+    "audit_pqc_readiness": _handle_audit_pqc_readiness,
     # Backward-compatible v0.6.0 aliases
     "guard_scan_mcp_tools": _handle_guard_scan_mcp_tools,
     "guard_verify_mcp_pins": _handle_guard_verify_mcp_pins,
@@ -1820,7 +1926,7 @@ class MCPStdioServer:
                     },
                     "instructions": (
                         "Zero-dependency MCP & A2A v1.0.1 security guardrails server exposing "
-                        "7 strictly read-only verification tools, 3 prompts, and 2 resources."
+                        "8 strictly read-only verification tools, 3 prompts, and 2 resources."
                     ),
                 },
             )
@@ -2077,7 +2183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if any(flag in args for flag in ("-h", "--help")):
         sys.stdout.write(
             f"usage: {SERVER_NAME}-server [--version] [--help]\n\n"
-            "Zero-dependency JSON-RPC 2.0 stdio MCP server exposing 7 read-only MCP & A2A v1.0.1 "
+            "Zero-dependency JSON-RPC 2.0 stdio MCP server exposing 8 read-only MCP & A2A v1.0.1 "
             "security auditing tools, 3 prompts, and 2 resources.\n"
         )
         sys.stdout.flush()

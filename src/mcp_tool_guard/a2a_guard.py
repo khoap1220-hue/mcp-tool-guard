@@ -88,6 +88,7 @@ ALLOWED_JWS_ALGORITHMS: frozenset[str] = frozenset(
         "PS384",
         "PS512",
         "EdDSA",
+        "SLH-DSA-SHA2-128f",
     }
 )
 SYMMETRIC_JWS_ALGORITHMS: frozenset[str] = frozenset({"HS256", "HS384", "HS512"})
@@ -1708,7 +1709,88 @@ def verify_agent_card_signatures(
                 if selected_pem is None and selected_jwk is None and public_key_pem is not None:
                     selected_pem = public_key_pem
 
-                if selected_pem is not None or selected_jwk is not None:
+                if alg == "SLH-DSA-SHA2-128f":
+                    from .pqc_guard import (
+                        _coerce_key_bytes,
+                        extract_slh_dsa_pk_from_jwk,
+                        slh_dsa_sha2_128f_verify,
+                    )
+
+                    if selected_jwk is not None:
+                        pk_raw, pk_err = extract_slh_dsa_pk_from_jwk(selected_jwk)
+                        if pk_raw is None:
+                            status = "FAILED"
+                            entry_findings.append(
+                                A2AFinding(
+                                    vector="A2A-01",
+                                    code="A2A_JWS_SIGNATURE_INVALID",
+                                    severity="CRITICAL",
+                                    field=f"{field_ref}.protected.kid",
+                                    detail=(
+                                        f"JWS SLH-DSA-SHA2-128f JWK invalid ({pk_err})."
+                                    ),
+                                )
+                            )
+                        elif slh_dsa_sha2_128f_verify(
+                            signing_input, sig_bytes, pk_raw, ctx=b""
+                        ):
+                            crypto_verified = True
+                            status = "VERIFIED_SLH_DSA"
+                        else:
+                            status = "FAILED"
+                            entry_findings.append(
+                                A2AFinding(
+                                    vector="A2A-01",
+                                    code="A2A_JWS_SIGNATURE_INVALID",
+                                    severity="CRITICAL",
+                                    field=f"{field_ref}.signature",
+                                    detail=(
+                                        "JWS SLH-DSA-SHA2-128f cryptographic verification failed."
+                                    ),
+                                )
+                            )
+                    elif selected_pem is not None:
+                        try:
+                            pk_raw_direct = _coerce_key_bytes(
+                                selected_pem, 32, "SLH-DSA public key"
+                            )
+                        except (TypeError, ValueError) as exc:
+                            pk_raw_direct = None
+                            status = "FAILED"
+                            entry_findings.append(
+                                A2AFinding(
+                                    vector="A2A-01",
+                                    code="A2A_JWS_SIGNATURE_INVALID",
+                                    severity="CRITICAL",
+                                    field=f"{field_ref}.signature",
+                                    detail=f"Invalid SLH-DSA-SHA2-128f public key: {exc}",
+                                )
+                            )
+                        if pk_raw_direct is not None:
+                            if slh_dsa_sha2_128f_verify(
+                                signing_input, sig_bytes, pk_raw_direct, ctx=b""
+                            ):
+                                crypto_verified = True
+                                status = "VERIFIED_SLH_DSA"
+                            else:
+                                status = "FAILED"
+                                entry_findings.append(
+                                    A2AFinding(
+                                        vector="A2A-01",
+                                        code="A2A_JWS_SIGNATURE_INVALID",
+                                        severity="CRITICAL",
+                                        field=f"{field_ref}.signature",
+                                        detail=(
+                                            "JWS SLH-DSA-SHA2-128f cryptographic verification "
+                                            "failed."
+                                        ),
+                                    )
+                                )
+                    elif jwks is not None or public_keys_by_kid is not None:
+                        status = "UNKNOWN_KID_IN_KEYSET"
+                    else:
+                        status = "STRUCTURALLY_VALID_NO_PUBLIC_KEY"
+                elif selected_pem is not None or selected_jwk is not None:
                     asym_ok, asym_status = _verify_asymmetric_optional(
                         alg,
                         signing_input,
@@ -3772,7 +3854,7 @@ def fetch_ssrf_safe_https_text(
                 headers={
                     "Accept": accept,
                     "User-Agent": (
-                        "mcp-tool-guard/0.7.0 (+https://github.com/khoap1220-hue/mcp-tool-guard)"
+                        "mcp-tool-guard/0.8.0 (+https://github.com/khoap1220-hue/mcp-tool-guard)"
                     ),
                     "Connection": "close",
                 },

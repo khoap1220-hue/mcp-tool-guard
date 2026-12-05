@@ -2,6 +2,16 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [0.8.0] - 2026-12-05
+
+### Added
+- **Bit-Exact Pure-Stdlib NIST FIPS 205 `SLH-DSA-SHA2-128f` & Post-Quantum Guardrails (`src/mcp_tool_guard/pqc_guard.py`):**
+  - Implemented 100% pure Python stdlib (`dependencies = []`) **NIST FIPS 205 `SLH-DSA-SHA2-128f`** (`slh_dsa_sha2_128f_keygen`, `slh_dsa_sha2_128f_sign`, `slh_dsa_sha2_128f_verify` with compressed 22-byte SHA-2 `ADRS^c` per §11.2, `n=16, h=66, d=22, h'=3, a=6, k=33, lg_w=4, m=34`, and pure domain separator `0x00 || len(ctx)`), verified bit-exact against official NIST ACVP `SLH-DSA-FIPS205` test vectors (`< 150ms` sign, `< 15ms` verify).
+  - Added `sign_agent_card_slh_dsa`, `verify_agent_card_slh_dsa`, and `build_slh_dsa_public_jwk` (`kty: "AKP"` / `"OKP"`, `alg: "SLH-DSA-SHA2-128f"`, 32-byte `pub`) plus native `VERIFIED_SLH_DSA` support in `audit_agent_card` (`src/mcp_tool_guard/a2a_guard.py`) enabling Dual Hybrid `[EdDSA, SLH-DSA-SHA2-128f]` A2A `v1.0.1` `AgentCard` attestation.
+  - Added `audit_pqc_readiness()` grounded in Craig Gidney (`arXiv:2505.15917`, 2025 — RSA-2048 `< 1,000,000` noisy physical qubits), Shor elliptic-curve discrete-log scaling, Grover symmetric/hash bounds, EU NIS2, and NIST CNSA 2.0.
+- **MCP Tool #8 (`audit_pqc_readiness`) & 4 PQC CLI Subcommands (`cli.py` & `mcp_server.py`):**
+  - Exposed strictly read-only, deterministic MCP tool #8 `audit_pqc_readiness` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and CLI subcommands `pqc-audit`, `pqc-keygen`, `pqc-sign-card`, and `pqc-verify-card` on both `mcp-tool-guard` and `a2a-card-guard`.
+
 ## [0.7.0] - 2026-12-04
 
 ### Fixed

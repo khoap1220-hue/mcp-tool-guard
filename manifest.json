@@ -2,9 +2,9 @@
   "manifest_version": "0.2",
   "name": "mcp-tool-guard",
   "display_name": "MCP & A2A v1.0.1 Security Guard",
-  "version": "0.7.0",
-  "description": "Zero-dep MCP & A2A v1.0.1 security server: 7 tools, 3 prompts, 2 resources, JCS/JWKS, SCA & x402.",
-  "long_description": "Zero-dependency Python 3.10+ MCP & A2A v1.0.1 security guardrails server exposing 7 strictly read-only tools (5-layer MCP tool-poisoning & dangerous-schema scanner, stateless SHA-256 baseline pin & rug-pull drift detector, live SSRF-pinned A2A v1.0.1 AgentCard + JWKS Ed25519/JCS & S4-REJECT-005 verifier, 11-CVE multi-language lockfile scanner, monotonic A2A->MCP capability attenuation verifier, AP2/x402 payment mandate validator, and OASIS SARIF v2.1.0 exporter), 3 slash prompts, and 2 built-in security advisory/spec resources.",
+  "version": "0.8.0",
+  "description": "Zero-dep MCP & A2A v1.0.1 PQC guard: 8 tools, NIST FIPS 205 SLH-DSA, JCS/JWKS, SCA & x402.",
+  "long_description": "Zero-dependency Python 3.10+ MCP, A2A v1.0.1, and Post-Quantum Cryptography (NIST FIPS 205 SLH-DSA-SHA2-128f) security guardrails server exposing 8 strictly read-only tools (5-layer MCP tool-poisoning & dangerous-schema scanner, stateless SHA-256 baseline pin & rug-pull drift detector, live SSRF-pinned A2A v1.0.1 AgentCard + JWKS Ed25519/SLH-DSA/JCS & S4-REJECT-005 verifier, 11-CVE multi-language lockfile scanner, monotonic A2A->MCP capability attenuation verifier, AP2/x402 payment mandate validator, OASIS SARIF v2.1.0 exporter, and Gidney-2025/EU-NIS2/CNSA-2.0 PQC readiness auditor), 3 slash prompts, and 2 built-in security advisory/spec resources.",
   "author": {
     "name": "Khoa Phan",
     "email": "khoa@khoaphan.dev",
@@ -72,6 +72,10 @@
     {
       "name": "export_security_sarif",
       "description": "Convert scan and audit findings into GitHub Code Scanning OASIS SARIF v2.1.0 JSON."
+    },
+    {
+      "name": "audit_pqc_readiness",
+      "description": "NIST FIPS 205 SLH-DSA-SHA2-128f, Gidney-2025 RSA, & EU NIS2 / CNSA 2.0 PQC readiness audit."
     }
   ],
   "prompts": [

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.7.0"
-description = "Zero-dependency MCP & A2A v1.0.1 security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): built-in 7-tool stdio MCP server with prompts & resources, live Well-Known JCS/JWKS auditing, 11-CVE lockfile SCA, monotonic capability attenuation, AP2/x402 mandate guard, SARIF v2.1.0, and 5-layer tool-poisoning scan."
+version = "0.8.0"
+description = "Zero-dependency MCP & A2A v1.0.1 Post-Quantum security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): NIST FIPS 205 SLH-DSA-SHA2-128f Dual-Hybrid JWS, 8-tool stdio MCP server, live Well-Known JCS/JWKS auditing, 11-CVE lockfile SCA, capability attenuation, AP2/x402 mandate guard, SARIF v2.1.0, and 5-layer tool-poisoning scan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -28,6 +28,9 @@ keywords = [
     "tool-poisoning",
     "rug-pull",
     "jws",
+    "post-quantum",
+    "slh-dsa",
+    "fips-205",
     "x402",
     "ai-agents",
 ]

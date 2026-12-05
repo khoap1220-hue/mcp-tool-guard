@@ -48,7 +48,7 @@ from .stateless import verify_stateless_request_headers
 from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
 
-CLI_VERSION = "0.7.0"
+CLI_VERSION = "0.8.0"
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -692,6 +692,171 @@ def _register_ci_audit_parser(
     p_ci.set_defaults(func=_cmd_ci_audit)
 
 
+def _register_pqc_parsers(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p_pqc_aud = sub.add_parser(
+        "pqc-audit",
+        help=(
+            "Audit Post-Quantum readiness (NIST FIPS 205 SLH-DSA-SHA2-128f, Gidney-2025 RSA, "
+            "EU NIS2 / CNSA 2.0) on an AgentCard, JWKS, or inline JSON."
+        ),
+    )
+    p_pqc_aud.add_argument(
+        "input",
+        help="Path to AgentCard/JWKS JSON file, inline JSON object, or live HTTPS URL.",
+    )
+    p_pqc_aud.add_argument(
+        "--jwks",
+        default="",
+        help="Optional path, HTTPS URL, 'auto', or inline JWKS JSON for signature verification.",
+    )
+    p_pqc_aud.add_argument(
+        "--auto-jwks",
+        action="store_true",
+        help="Fetch /.well-known/jwks.json from HTTPS origin over SSRF-safe socket.",
+    )
+    p_pqc_aud.add_argument(
+        "--symmetric-alg",
+        action="append",
+        help="Optional symmetric/hash primitive to audit alongside (repeatable, e.g. AES-256-GCM).",
+    )
+    p_pqc_aud.add_argument(
+        "--allow-unverified-signature",
+        action="store_true",
+        help="Allow structural-only inspection when no JWKS is supplied.",
+    )
+    p_pqc_aud.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+    _add_reporting_args(p_pqc_aud)
+    p_pqc_aud.set_defaults(func=_cmd_pqc_audit)
+
+    p_pqc_kg = sub.add_parser(
+        "pqc-keygen",
+        help="Generate a pure-stdlib NIST FIPS 205 SLH-DSA-SHA2-128f keypair and public JWK/JWKS.",
+    )
+    p_pqc_kg.add_argument(
+        "--kid",
+        default="a2a-slh-dsa-sha2-128f-v1",
+        help="JWK key identifier (default: a2a-slh-dsa-sha2-128f-v1).",
+    )
+    p_pqc_kg.add_argument(
+        "--kty",
+        choices=("AKP", "OKP"),
+        default="AKP",
+        help="Public JWK key type (default: AKP per RFC 9864).",
+    )
+    p_pqc_kg.add_argument(
+        "--seed-hex",
+        default="",
+        help="Optional 96-hex-char (48-byte) deterministic FIPS 205 seed.",
+    )
+    p_pqc_kg.add_argument(
+        "-s",
+        "--sk-out",
+        default="",
+        help="Optional path to write the 64-byte secret key (hex-encoded).",
+    )
+    p_pqc_kg.add_argument(
+        "--pk-out",
+        default="",
+        help="Optional path to write the 32-byte public key (hex-encoded).",
+    )
+    p_pqc_kg.add_argument(
+        "--jwk-out",
+        default="",
+        help="Optional path to write the public JWK JSON object.",
+    )
+    p_pqc_kg.add_argument(
+        "-j",
+        "--jwks-out",
+        default="",
+        help="Optional path to write (or update with --append-jwks) an RFC 7517 JWKS JSON file.",
+    )
+    p_pqc_kg.add_argument(
+        "--append-jwks",
+        action="store_true",
+        help="Merge generated JWK into existing --jwks-out file (replacing matching kid).",
+    )
+    p_pqc_kg.add_argument("--json", action="store_true", help="Emit JSON output on stdout.")
+    p_pqc_kg.set_defaults(func=_cmd_pqc_keygen)
+
+    p_pqc_sign = sub.add_parser(
+        "pqc-sign-card",
+        help="Attach a pure-stdlib NIST FIPS 205 SLH-DSA-SHA2-128f JWS signature to an AgentCard.",
+    )
+    p_pqc_sign.add_argument("input", help="Path to AgentCard JSON file or inline JSON string.")
+    p_pqc_sign.add_argument(
+        "--sk-file",
+        default="",
+        help="Path to file containing 64-byte SLH-DSA-SHA2-128f secret key (hex, b64url, or raw).",
+    )
+    p_pqc_sign.add_argument(
+        "--sk-env",
+        default="",
+        help="Environment variable holding 64-byte SLH-DSA-SHA2-128f secret key (hex or b64url).",
+    )
+    p_pqc_sign.add_argument(
+        "--sk",
+        default="",
+        help="Inline hex or base64url 64-byte SLH-DSA-SHA2-128f secret key.",
+    )
+    p_pqc_sign.add_argument(
+        "--kid",
+        default="a2a-slh-dsa-sha2-128f-v1",
+        help="Key ID for JWS protected header (default: a2a-slh-dsa-sha2-128f-v1).",
+    )
+    p_pqc_sign.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="Use deterministic FIPS 205 signing (opt_rand = PK.seed).",
+    )
+    p_pqc_sign.add_argument(
+        "--embed-payload",
+        action="store_true",
+        help="Embed base64url JCS payload in signature entry instead of detached JWS.",
+    )
+    p_pqc_sign.add_argument(
+        "-o",
+        "--output",
+        default="",
+        help="Optional output file path for signed AgentCard JSON (prints to stdout if omitted).",
+    )
+    p_pqc_sign.add_argument("--json", action="store_true", help="Emit JSON output on stdout.")
+    p_pqc_sign.set_defaults(func=_cmd_pqc_sign_card)
+
+    p_pqc_ver = sub.add_parser(
+        "pqc-verify-card",
+        help="Verify NIST FIPS 205 SLH-DSA-SHA2-128f JWS signature(s) on an A2A AgentCard.",
+    )
+    p_pqc_ver.add_argument(
+        "input",
+        help="Path to signed AgentCard JSON file, inline JSON string, or HTTPS URL.",
+    )
+    p_pqc_ver.add_argument(
+        "--jwks",
+        default="",
+        help="Path, HTTPS URL, 'auto', or inline JWKS/JWK JSON containing SLH-DSA public key.",
+    )
+    p_pqc_ver.add_argument(
+        "--auto-jwks",
+        action="store_true",
+        help="Fetch /.well-known/jwks.json from HTTPS origin over SSRF-safe socket.",
+    )
+    p_pqc_ver.add_argument(
+        "--now",
+        type=int,
+        default=None,
+        help="Optional integer Unix epoch override for deterministic exp/nbf evaluation.",
+    )
+    p_pqc_ver.add_argument("--json", action="store_true", help="Emit JSON output on stdout.")
+    p_pqc_ver.set_defaults(func=_cmd_pqc_verify_card)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-tool-guard",
@@ -826,10 +991,11 @@ def build_parser() -> argparse.ArgumentParser:
     _register_a2a_delegation_parser(sub, "a2a-delegation-audit")
     _register_a2a_sca_parser(sub, "a2a-sca")
     _register_ci_audit_parser(sub)
+    _register_pqc_parsers(sub)
 
     p_serve = sub.add_parser(
         "serve",
-        help="Run the zero-dependency JSON-RPC 2.0 stdio MCP security server (6 read-only tools).",
+        help="Run the zero-dependency JSON-RPC 2.0 stdio MCP security server (8 read-only tools).",
     )
     p_serve.set_defaults(func=_cmd_serve)
 
@@ -841,8 +1007,8 @@ def build_a2a_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="a2a-card-guard",
         description=(
-            "Zero-dependency A2A v1.0 AgentCard JWS/JCS verifier, live Well-Known URL auditor, "
-            "and multi-language A2A SDK vulnerability scanner."
+            "Zero-dependency A2A v1.0 AgentCard JWS/JCS/SLH-DSA verifier, live Well-Known URL "
+            "auditor, and multi-language A2A SDK vulnerability scanner."
         ),
     )
     parser.add_argument(
@@ -857,6 +1023,7 @@ def build_a2a_parser() -> argparse.ArgumentParser:
     _register_a2a_delegation_parser(sub, "delegation-audit", aliases=("a2a-delegation-audit",))
     _register_agent_card_gen_parser(sub, "generate", aliases=("agent-card",))
     _register_ci_audit_parser(sub)
+    _register_pqc_parsers(sub)
 
     return parser
 
@@ -1579,6 +1746,274 @@ def _cmd_ci_audit(args: argparse.Namespace) -> int:
                 )
 
     return EXIT_OK if (overall_passed or not fail_on_findings) else exit_code
+
+
+def _cmd_pqc_audit(args: argparse.Namespace) -> int:
+    from .pqc_guard import audit_pqc_readiness
+
+    jwks_arg = str(getattr(args, "jwks", "") or "").strip()
+    if bool(getattr(args, "auto_jwks", False)) and not jwks_arg:
+        jwks_arg = "auto"
+
+    report = audit_pqc_readiness(
+        args.input,
+        jwks=jwks_arg or None,
+        symmetric_algorithms=tuple(getattr(args, "symmetric_alg", None) or ()),
+        require_crypto_verification=not bool(getattr(args, "allow_unverified_signature", False)),
+        now_epoch=getattr(args, "now", None),
+    )
+
+    raw_src = str(args.input).strip()
+    artifact_uri = (
+        ".well-known/agent-card.json"
+        if raw_src.startswith("{")
+        else normalize_sarif_artifact_uri(raw_src)
+    )
+    sarif_issues = a2a_findings_to_sarif_issues(
+        report.findings,
+        default_artifact_uri=artifact_uri,
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="NIST FIPS 205 & Post-Quantum Readiness Audit",
+                target=artifact_uri,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=f"{report.pqc_posture} — {report.compliance_badge}",
+            )
+        ],
+        issues=sarif_issues,
+    )
+
+    payload = {
+        "command": "pqc-audit",
+        "input": "<inline>" if raw_src.startswith("{") else raw_src,
+        **report.to_dict(),
+    }
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"[{report.pqc_posture}] ({report.decision.upper()}) {report.reason}")
+        for a in report.algorithm_assessments:
+            print(
+                f"  - {a.surface}: alg={a.algorithm} -> {a.classification} "
+                f"(status={a.verification_status})"
+            )
+        for f in report.findings:
+            print(f"  ! [{f.severity}] ({f.vector}/{f.code}) {f.field}: {f.detail}")
+
+    if report.passed:
+        return EXIT_OK
+    if report.decision == "denied":
+        return EXIT_DENIED
+    return EXIT_REVIEW_REQUIRED
+
+
+def _cmd_pqc_keygen(args: argparse.Namespace) -> int:
+    from .a2a_guard import _b64url_encode
+    from .pqc_guard import (
+        SLH_DSA_SHA2_128F_ALG,
+        build_slh_dsa_public_jwk,
+        slh_dsa_sha2_128f_keygen,
+    )
+
+    seed_hex = str(getattr(args, "seed_hex", "") or "").strip()
+    seed_bytes: bytes | None = None
+    if seed_hex:
+        seed_bytes = bytes.fromhex(seed_hex)
+        if len(seed_bytes) != 48:
+            raise ValueError("--seed-hex must decode to exactly 48 bytes (96 hex characters)")
+
+    kp = slh_dsa_sha2_128f_keygen(seed_bytes)
+    kid = str(args.kid).strip()
+    jwk = build_slh_dsa_public_jwk(kp.public_key, kid=kid, kty=str(args.kty))
+
+    sk_out = str(getattr(args, "sk_out", "") or "").strip()
+    if sk_out:
+        sk_path = Path(sk_out)
+        sk_path.parent.mkdir(parents=True, exist_ok=True)
+        sk_path.write_text(kp.secret_key.hex() + "\n", encoding="utf-8")
+        try:
+            os.chmod(sk_path, 0o600)
+        except OSError:
+            pass
+
+    pk_out = str(getattr(args, "pk_out", "") or "").strip()
+    if pk_out:
+        pk_path = Path(pk_out)
+        pk_path.parent.mkdir(parents=True, exist_ok=True)
+        pk_path.write_text(kp.public_key.hex() + "\n", encoding="utf-8")
+
+    jwk_out = str(getattr(args, "jwk_out", "") or "").strip()
+    if jwk_out:
+        jwk_path = Path(jwk_out)
+        jwk_path.parent.mkdir(parents=True, exist_ok=True)
+        jwk_path.write_text(json.dumps(jwk, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    jwks_doc: dict[str, Any] = {"keys": [jwk]}
+    jwks_out = str(getattr(args, "jwks_out", "") or "").strip()
+    if jwks_out:
+        jwks_path = Path(jwks_out)
+        if bool(getattr(args, "append_jwks", False)) and jwks_path.is_file():
+            existing = json.loads(jwks_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and isinstance(existing.get("keys"), list):
+                kept = [
+                    k
+                    for k in existing["keys"]
+                    if not (isinstance(k, dict) and k.get("kid") == kid)
+                ]
+                kept.append(jwk)
+                jwks_doc = {"keys": kept}
+        jwks_path.parent.mkdir(parents=True, exist_ok=True)
+        jwks_path.write_text(
+            json.dumps(jwks_doc, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    out_payload: dict[str, Any] = {
+        "command": "pqc-keygen",
+        "algorithm": SLH_DSA_SHA2_128F_ALG,
+        "kid": kid,
+        "public_key_hex": kp.public_key.hex(),
+        "public_key_b64url": _b64url_encode(kp.public_key),
+        "jwk": jwk,
+        "jwks": jwks_doc,
+    }
+    if not sk_out:
+        out_payload["secret_key_hex"] = kp.secret_key.hex()
+        out_payload["secret_key_b64url"] = _b64url_encode(kp.secret_key)
+    else:
+        out_payload["sk_file"] = str(Path(sk_out))
+
+    if args.json:
+        print(json.dumps(out_payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"Generated {SLH_DSA_SHA2_128F_ALG} keypair (kid={kid})")
+        print(f"  public_key (32B b64url): {out_payload['public_key_b64url']}")
+        if sk_out:
+            print(f"  secret_key (64B hex):    written to {sk_out}")
+        else:
+            print(f"  secret_key (64B hex):    {kp.secret_key.hex()}")
+        if jwks_out:
+            print(f"  jwks written to:         {jwks_out}")
+    return EXIT_OK
+
+
+def _resolve_pqc_sk_input(args: argparse.Namespace) -> bytes | str:
+    sk_file = str(getattr(args, "sk_file", "") or "").strip()
+    sk_env = str(getattr(args, "sk_env", "") or "").strip()
+    sk_inline = str(getattr(args, "sk", "") or "").strip()
+    supplied = sum(bool(x) for x in (sk_file, sk_env, sk_inline))
+    if supplied != 1:
+        raise ValueError("Provide exactly one of '--sk-file', '--sk-env', or '--sk'.")
+    if sk_file:
+        raw_bytes = Path(sk_file).read_bytes()
+        if len(raw_bytes) == 64:
+            return raw_bytes
+        return raw_bytes.decode("utf-8").strip()
+    if sk_env:
+        val = os.environ.get(sk_env, "").strip()
+        if not val:
+            raise ValueError(f"Environment variable {sk_env!r} is empty or unset.")
+        return val
+    return sk_inline
+
+
+def _cmd_pqc_sign_card(args: argparse.Namespace) -> int:
+    from .pqc_guard import sign_agent_card_slh_dsa
+
+    raw_in = str(args.input).strip()
+    raw_text = raw_in if raw_in.startswith("{") else Path(raw_in).read_text(encoding="utf-8")
+    card, parse_findings = parse_strict_agent_card_json(raw_text)
+    if parse_findings:
+        raise ValueError(
+            f"Refusing to sign AgentCard with JSON smuggling findings: {parse_findings[0].detail}"
+        )
+
+    sk_material = _resolve_pqc_sk_input(args)
+    signed_card = sign_agent_card_slh_dsa(
+        card,
+        sk_material,
+        kid=str(args.kid).strip(),
+        detached=not bool(getattr(args, "embed_payload", False)),
+        deterministic=bool(getattr(args, "deterministic", False)),
+    )
+    rendered = json.dumps(signed_card, indent=2, ensure_ascii=False)
+    out_file = str(getattr(args, "output", "") or "").strip()
+    if out_file:
+        out_path = Path(out_file)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered + "\n", encoding="utf-8")
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "command": "pqc-sign-card",
+                        "output": str(out_path),
+                        "kid": str(args.kid).strip(),
+                        "signatures_count": len(signed_card.get("signatures", [])),
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(
+                f"Signed AgentCard with SLH-DSA-SHA2-128f (kid={args.kid}) -> {out_path}"
+            )
+    else:
+        print(rendered)
+    return EXIT_OK
+
+
+def _cmd_pqc_verify_card(args: argparse.Namespace) -> int:
+    from .pqc_guard import _load_json_mapping_or_url, verify_agent_card_slh_dsa
+
+    card_obj, parse_findings, resolved_src = _load_json_mapping_or_url(args.input, is_jwks=False)
+    jwks_arg = str(getattr(args, "jwks", "") or "").strip()
+    if bool(getattr(args, "auto_jwks", False)) and not jwks_arg:
+        jwks_arg = "auto"
+    if not jwks_arg:
+        raise ValueError("Provide '--jwks <path_or_url_or_json>' or '--auto-jwks'.")
+
+    if jwks_arg.lower() == "auto":
+        origin_ref = (
+            resolved_src
+            if resolved_src.startswith("https://")
+            else _extract_primary_agent_url(card_obj)
+        )
+        jwks_url = derive_well_known_jwks_url(origin_ref)
+        jwks_obj, _, _ = _load_json_mapping_or_url(jwks_url, is_jwks=True)
+    else:
+        jwks_obj, _, _ = _load_json_mapping_or_url(jwks_arg, is_jwks=True)
+
+    res = verify_agent_card_slh_dsa(card_obj, jwks_obj, now_epoch=getattr(args, "now", None))
+    verified = res.verified and not parse_findings
+    payload = {
+        "command": "pqc-verify-card",
+        "input": resolved_src,
+        **res.to_dict(),
+    }
+    if parse_findings:
+        payload["verified"] = False
+        payload["passed"] = False
+        payload["findings"] = [f.to_dict() for f in parse_findings] + payload["findings"]
+
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        tag = "VERIFIED" if verified else "FAILED"
+        print(f"[{tag}] {res.reason} (jcs_sha256={res.canonical_digest[:12]}..)")
+        for f in payload["findings"]:
+            print(f"  - [{f['severity']}] ({f['code']}) {f['field']}: {f['detail']}")
+    return EXIT_OK if verified else EXIT_DENIED
 
 
 def _cmd_serve(_args: argparse.Namespace) -> int:

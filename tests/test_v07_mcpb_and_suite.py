@@ -118,7 +118,7 @@ def _call(
 
 
 def test_v07_exact_7_tools_registered_and_readonly() -> None:
-    assert __version__ == "0.7.0"
+    assert __version__ == "0.8.0"
     names = [t["name"] for t in MCP_SECURITY_TOOLS]
     assert names == [
         "scan_mcp_tools",
@@ -128,6 +128,7 @@ def test_v07_exact_7_tools_registered_and_readonly() -> None:
         "verify_a2a_mcp_attenuation",
         "verify_a2a_x402_mandate",
         "export_security_sarif",
+        "audit_pqc_readiness",
     ]
     for t in MCP_SECURITY_TOOLS:
         assert t["annotations"]["readOnlyHint"] is True
@@ -491,7 +492,7 @@ def test_v07_tool_7_export_security_sarif_from_scan_and_x402_findings() -> None:
     assert sarif_out["passed"] is False
     sarif_doc = sarif_out["sarif"]
     assert sarif_doc["version"] == "2.1.0"
-    assert sarif_doc["runs"][0]["tool"]["driver"]["version"] == "0.7.0"
+    assert sarif_doc["runs"][0]["tool"]["driver"]["version"] == "0.8.0"
     assert sarif_doc["runs"][0]["results"][0]["ruleId"] == "CVE-2026-90790"
     assert "CVE-2026-90790" in sarif_out["step_summary_markdown"]
 
@@ -662,7 +663,7 @@ def test_v07_icon_png_valid_256x256_rgba_and_manifest_contracts() -> None:
 
     # Validate manifest.json
     manifest = json.loads((_REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == "0.7.0"
+    assert manifest["version"] == "0.8.0"
     assert manifest["icon"] == "icon.png"
     assert manifest["documentation"] == "https://khoaphan.dev/mcp/"
     assert manifest["support"] == "https://github.com/khoap1220-hue/mcp-tool-guard/issues"
@@ -680,7 +681,7 @@ def test_v07_icon_png_valid_256x256_rgba_and_manifest_contracts() -> None:
 
     # Validate server.json
     srv_json = json.loads((_REPO_ROOT / "server.json").read_text(encoding="utf-8"))
-    assert srv_json["version"] == "0.7.0"
+    assert srv_json["version"] == "0.8.0"
     assert srv_json["icons"] == [
         {
             "src": "https://raw.githubusercontent.com/khoap1220-hue/mcp-tool-guard/main/icon.png",
@@ -691,7 +692,7 @@ def test_v07_icon_png_valid_256x256_rgba_and_manifest_contracts() -> None:
     pkg = srv_json["packages"][0]
     assert (
         pkg["identifier"]
-        == "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.7.0/mcp-tool-guard.mcpb"
+        == "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.8.0/mcp-tool-guard.mcpb"
     )
     assert len(pkg["fileSha256"]) == 64
     int(pkg["fileSha256"], 16)
@@ -769,7 +770,7 @@ def test_v07_unpacked_mcpb_external_cwd_zero_env_boot_under_200ms(tmp_path: Path
     assert len(lines) == 2
     init_resp = json.loads(lines[0])
     tools_resp = json.loads(lines[1])
-    assert init_resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.7.0"}
-    assert len(tools_resp["result"]["tools"]) == 7
+    assert init_resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.8.0"}
+    assert len(tools_resp["result"]["tools"]) == 8
     assert list(bundle_dir.rglob("*.pyc")) == []
     assert hashlib.sha256((bundle_dir / "icon.png").read_bytes()).hexdigest()
