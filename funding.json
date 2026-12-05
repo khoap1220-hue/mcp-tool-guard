@@ -1,0 +1,148 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.0.0.json",
+  "version": "v1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Khoa Phan",
+    "email": "khoa@khoaphan.dev",
+    "description": "Independent protocol security engineer maintaining zero-dependency open-source security, cryptographic attestation, and conformance tooling for the Agent2Agent (A2A v1.0.1) and Model Context Protocol (MCP) ecosystems, alongside 32+ merged upstream open-source patches across Python, TypeScript, Go, and Rust.",
+    "webpageUrl": {
+      "url": "https://khoaphan.dev"
+    }
+  },
+  "projects": [
+    {
+      "guid": "mcp-tool-guard",
+      "name": "mcp-tool-guard",
+      "description": "Zero-dependency Python 3.10+ security guard, CLI, and SARIF GitHub Action for MCP and A2A v1.0: pins AgentCard and tools/list schemas with canonical RFC 8785 JCS SHA-256 lockfiles, verifies RFC 7515 Ed25519/ES256/PS256 JWKS signatures fail-closed, checks 11 multi-language A2A SDK CVEs and SSRF vectors, and scans tool schemas for 5-layer prompt injection.",
+      "webpageUrl": {
+        "url": "https://khoaphan.dev/mcp/"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/khoap1220-hue/mcp-tool-guard"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "security",
+        "cryptography",
+        "developer-tools",
+        "artificial-intelligence",
+        "api",
+        "programming"
+      ]
+    },
+    {
+      "guid": "a2a-iq-mcp",
+      "name": "a2a-iq-mcp",
+      "description": "Zero-dependency 8-dimension A2A v1.0.1 and MCP protocol conformance and security IQ benchmark server (60-160 IQ scale) testing discovery, RFC 8785 JCS + Ed25519 JWKS signing, tool-poisoning defense, tenant-isolated Task FSMs, monotonic delegation narrowing, x402 integer settlement, S4-REJECT-005 dual-case JSON smuggling, and Byzantine quorum consensus.",
+      "webpageUrl": {
+        "url": "https://khoaphan.dev/a2a-iq/"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/khoap1220-hue/a2a-iq-mcp"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "security",
+        "artificial-intelligence",
+        "developer-tools",
+        "cryptography",
+        "server",
+        "software-engineering"
+      ]
+    },
+    {
+      "guid": "a2a-x402-guard-mcp",
+      "name": "a2a-x402-guard-mcp",
+      "description": "Zero-dependency x402 HTTP 402 and AP2 agentic payment mandate, integer minor-unit spend-cap, replay-nonce WAL, and A2A v1.0.1 AgentCard security verifier packaged as an Anthropic .mcpb v0.3 server.",
+      "webpageUrl": {
+        "url": "https://khoaphan.dev/a2a-wiki/"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/khoap1220-hue/a2a-x402-guard-mcp"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "security",
+        "payments",
+        "cryptography",
+        "artificial-intelligence",
+        "developer-tools",
+        "finance"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-wire-invoice",
+        "type": "bank",
+        "address": "khoa@khoaphan.dev",
+        "description": "International bank wire / ACH / SWIFT grant disbursement with formal milestone invoicing via khoa@khoaphan.dev."
+      },
+      {
+        "guid": "usdc-base-mainnet",
+        "type": "other",
+        "address": "eip155:8453:0x6314A19389E3742D0aB7f96Ba15a9FecA269BBD9",
+        "description": "Direct on-chain USDC grant or x402 v2 settlement on Base Mainnet (Chain ID 8453)."
+      },
+      {
+        "guid": "web-portal",
+        "type": "payment-provider",
+        "address": "https://khoaphan.dev/services/",
+        "description": "Milestone grant and escrow portal at khoaphan.dev."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "core-security-sustainability",
+        "status": "active",
+        "name": "Core Security & Conformance Sustainability Plan",
+        "description": "12-month maintenance and expansion of zero-dependency mcp-tool-guard and a2a-iq-mcp: tracking multi-language A2A and MCP SDK CVEs across Python, TypeScript, Go, Rust, and Java, maintaining RFC 8785 JCS and RFC 7515 Ed25519 JWKS conformance vectors, and shipping free CI SARIF security updates.",
+        "amount": 15000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": [
+          "bank-wire-invoice",
+          "usdc-base-mainnet",
+          "web-portal"
+        ]
+      },
+      {
+        "guid": "mcpb-v03-supply-chain-audit",
+        "status": "active",
+        "name": ".mcpb v0.3 Supply-Chain & Payment Mandate Audit Plan",
+        "description": "Milestone grant funding deterministic static analysis, full-envelope SHA-256 lockfile pinning, and integer minor-unit spend-cap conformance rules across mcp-tool-guard and a2a-x402-guard-mcp for Anthropic .mcpb v0.3 bundles and x402 v2 / AP2 payment flows.",
+        "amount": 5000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "bank-wire-invoice",
+          "usdc-base-mainnet",
+          "web-portal"
+        ]
+      },
+      {
+        "guid": "open-maintainer-support",
+        "status": "active",
+        "name": "Open-Amount Maintainer Support",
+        "description": "Flexible contribution supporting public A2A-IQ benchmark infrastructure, open security advisories, and upstream SDK vulnerability patches.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "bank-wire-invoice",
+          "usdc-base-mainnet",
+          "web-portal"
+        ]
+      }
+    ]
+  }
+}
