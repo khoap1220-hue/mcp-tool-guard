@@ -1,0 +1,21 @@
+# Smithery configuration file: https://smithery.ai/docs/config#smitheryyaml
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+    required: []
+  commandFunction: |-
+    (config) => ({
+      command: 'uvx',
+      args: [
+        '--from',
+        'https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.7.0-py3-none-any.whl',
+        'mcp-tool-guard-server'
+      ],
+      env: {
+        PYTHONDONTWRITEBYTECODE: '1',
+        PYTHONUNBUFFERED: '1'
+      }
+    })
+  exampleConfig: {}
