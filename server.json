@@ -3,7 +3,7 @@
   "name": "io.github.khoap1220-hue/mcp-tool-guard",
   "title": "MCP & A2A v1.0.1 Security Guard",
   "description": "Zero-dep MCP & A2A v1.0.1 guard: 8 tools, FIPS 205 SLH-DSA PQC, JCS/JWKS, 11-CVE SCA & x402.",
-  "version": "0.8.0",
+  "version": "1.0.0",
   "websiteUrl": "https://khoaphan.dev/mcp/?ref=mcp-registry-mcp-tool-guard",
   "icons": [
     {
@@ -21,8 +21,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v0.8.0/mcp-tool-guard.mcpb",
-      "fileSha256": "46d7e193448ad7189f67968bc290fae9847bd3b24ff352ef703f8f3db018d81b",
+      "identifier": "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v1.0.0/mcp-tool-guard.mcpb",
+      "fileSha256": "7a9456956dfa36a5b14d250de561bd45f7e0cc695238dc360c6a366f72a668b5",
       "transport": {
         "type": "stdio"
       }

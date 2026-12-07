@@ -1,8 +1,8 @@
 name: "MCP & A2A v1.0 Security Guard"
 author: "Khoa Phan"
 description: >-
-  Zero-dependency GitHub Action auditing A2A v1.0 AgentCards (JCS/JWS/A2ABreak), multi-language A2A
-  SDK lockfiles (11 CVEs + v0.3/v1.0 split-brain), and MCP tools/list definitions with SARIF v2.1.0.
+  Zero-dependency GitHub Action scanning MCP configs (MCP-LOCAL-001..006), MCP tools/list poisoning,
+  A2A v1.0 AgentCards (JCS/JWS/SLH-DSA), and multi-language SDK lockfiles with SARIF & Verified Badge.
 
 branding:
   icon: "shield"
@@ -10,11 +10,11 @@ branding:
 
 inputs:
   agent-card:
-    description: "Path to local agent-card.json or live HTTPS origin/URL (e.g. https://khoaphan.dev)."
+    description: "Optional path to local agent-card.json or live HTTPS origin/URL (e.g. https://khoaphan.dev)."
     required: false
     default: ""
   jwks:
-    description: "Path or HTTPS URL to RFC 7517 JWKS JSON, or 'auto' to fetch /.well-known/jwks.json."
+    description: "Optional path or HTTPS URL to RFC 7517 JWKS JSON, or 'auto' to fetch /.well-known/jwks.json."
     required: false
     default: ""
   auto-jwks:
@@ -37,10 +37,16 @@ inputs:
     description: "Optional path to MCP tools/list JSON or Google mcp-toolbox tools.yaml to scan."
     required: false
     default: ""
+  scan-local-configs:
+    description: >-
+      Automatically audit repository MCP client configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json,
+      mcp.json, mcp_config.json) for leaked secrets, unpinned npx/uvx, shell injection & typosquats.
+    required: false
+    default: "true"
   scan-lockfiles:
     description: >-
       Directory/file path (or 'true'/'false') to scan uv.lock, poetry.lock, requirements*.txt,
-      pyproject.toml, package-lock.json, pnpm-lock.yaml, go.mod, Cargo.lock, and pom.xml for A2A SDK CVEs.
+      pyproject.toml, package-lock.json, pnpm-lock.yaml, go.mod, Cargo.lock, and pom.xml for A2A/MCP CVEs.
     required: false
     default: "true"
   strict-v1:
@@ -64,12 +70,18 @@ outputs:
   passed:
     description: "'true' when all enabled checks passed with zero findings, otherwise 'false'."
     value: ${{ steps.guard.outputs.passed }}
+  grade:
+    description: "Security grade ('A+' when zero findings)."
+    value: ${{ steps.guard.outputs.grade }}
   findings-count:
     description: "Total count of security findings across all enabled checks."
     value: ${{ steps.guard.outputs.findings-count }}
   sarif-file:
     description: "Path to the generated SARIF v2.1.0 report file."
     value: ${{ steps.guard.outputs.sarif-file }}
+  badge-markdown:
+    description: "Copy-paste MCP Guard: Verified Markdown badge snippet for README.md."
+    value: ${{ steps.guard.outputs.badge-markdown }}
 
 runs:
   using: "composite"
@@ -92,6 +104,7 @@ runs:
         INPUT_HMAC_SECRET_ENV: ${{ inputs.hmac-secret-env }}
         INPUT_PUBLIC_KEY: ${{ inputs.public-key }}
         INPUT_MCP_CONFIG: ${{ inputs.mcp-config }}
+        INPUT_SCAN_LOCAL_CONFIGS: ${{ inputs.scan-local-configs }}
         INPUT_SCAN_LOCKFILES: ${{ inputs.scan-lockfiles }}
         INPUT_STRICT_V1: ${{ inputs.strict-v1 }}
         INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}

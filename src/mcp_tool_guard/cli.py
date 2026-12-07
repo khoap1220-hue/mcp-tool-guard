@@ -31,8 +31,14 @@ from .a2a_sca import scan_a2a_lockfiles
 from .a2a_x402 import BASE_MAINNET_NETWORK, build_agent_card
 from .guard import MCPToolGuard
 from .loader import load_tools_list_file
+from .local_config_auditor import (
+    audit_local_mcp_configs,
+    local_findings_to_sarif_issues,
+    render_local_audit_table,
+)
 from .models import ToolEvaluationDecision
 from .sarif import (
+    VERIFIED_BADGE_MARKDOWN,
     SarifIssue,
     SummaryCheckRow,
     a2a_findings_to_sarif_issues,
@@ -48,7 +54,7 @@ from .stateless import verify_stateless_request_headers
 from .toolbox_audit import audit_mcp_toolbox_yaml
 from .typosquat import check_server_typosquat
 
-CLI_VERSION = "0.8.0"
+CLI_VERSION = "1.0.0"
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -58,6 +64,8 @@ EXIT_DENIED = 3
 
 
 def _effective_output_format(args: argparse.Namespace) -> str:
+    if getattr(args, "sarif", False):
+        return "sarif"
     fmt = str(getattr(args, "format", "") or "").strip().lower()
     if fmt in {"json", "sarif", "text"}:
         if getattr(args, "json", False) and fmt == "text":
@@ -68,6 +76,11 @@ def _effective_output_format(args: argparse.Namespace) -> str:
 
 def _add_reporting_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    p.add_argument(
+        "--sarif",
+        action="store_true",
+        help="Emit OASIS SARIF v2.1.0 JSON output on stdout (shortcut for --format sarif).",
+    )
     p.add_argument(
         "--format",
         choices=("text", "json", "sarif"),
@@ -857,15 +870,123 @@ def _register_pqc_parsers(
     p_pqc_ver.set_defaults(func=_cmd_pqc_verify_card)
 
 
+def _register_local_scan_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p_local = sub.add_parser(
+        "scan-local",
+        aliases=["local", "audit-local"],
+        help=(
+            "Offline (<50ms) audit of local Claude Code, Claude Desktop, Cursor, Windsurf, "
+            "VS Code & Antigravity MCP config files (default when run with zero arguments)."
+        ),
+    )
+    p_local.add_argument(
+        "targets",
+        nargs="*",
+        help="Optional explicit MCP config file path(s) to scan.",
+    )
+    p_local.add_argument(
+        "-c",
+        "--config",
+        action="append",
+        help="Explicit path to an MCP configuration file (repeatable).",
+    )
+    p_local.add_argument(
+        "--cwd",
+        default="",
+        help="Workspace directory override for .mcp.json / .cursor/mcp.json / .vscode/mcp.json.",
+    )
+    p_local.add_argument(
+        "--home",
+        default="",
+        help="Home directory override for ~/.cursor/mcp.json / ~/.claude.json discovery.",
+    )
+    p_local.add_argument(
+        "--no-user-home",
+        action="store_true",
+        help="Scan only workspace MCP config files (skip user home directory discovery).",
+    )
+    p_local.add_argument(
+        "--no-fail-on-findings",
+        action="store_true",
+        help="Return exit code 0 even when vulnerabilities are detected.",
+    )
+    _add_reporting_args(p_local)
+    p_local.set_defaults(func=_cmd_scan_local)
+
+
+def _cmd_scan_local(args: argparse.Namespace) -> int:
+    explicit_paths: list[str] = []
+    for t in getattr(args, "targets", None) or ():
+        if str(t).strip():
+            explicit_paths.append(str(t).strip())
+    for c in getattr(args, "config", None) or ():
+        if str(c).strip():
+            explicit_paths.append(str(c).strip())
+
+    cwd_arg = str(getattr(args, "cwd", "") or "").strip() or None
+    home_arg = str(getattr(args, "home", "") or "").strip() or None
+
+    report = audit_local_mcp_configs(
+        config_paths=explicit_paths or None,
+        cwd=cwd_arg,
+        home=home_arg,
+        include_user_home=not bool(getattr(args, "no_user_home", False)),
+    )
+
+    sarif_issues = local_findings_to_sarif_issues(report.findings, base_dir=cwd_arg)
+    target_label = (
+        ", ".join(cfg.display_path for cfg in report.scanned_files[:3])
+        if report.scanned_files
+        else "local-mcp-configs"
+    )
+    sarif_doc = _emit_optional_sarif_and_summary(
+        args,
+        checks=[
+            SummaryCheckRow(
+                check_name="Local AI Agent MCP Config Audit",
+                target=target_label,
+                passed=report.passed,
+                decision=report.decision,
+                finding_count=len(report.findings),
+                note=(
+                    f"Audited {report.total_servers} server(s) across "
+                    f"{len(report.scanned_files)} config(s) — Grade {report.grade}"
+                ),
+            )
+        ],
+        issues=sarif_issues,
+    )
+
+    fmt = _effective_output_format(args)
+    if fmt == "sarif":
+        assert sarif_doc is not None
+        print(json.dumps(sarif_doc, indent=2, ensure_ascii=False))
+    elif fmt == "json":
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(render_local_audit_table(report, tool_version=CLI_VERSION))
+
+    if report.passed or bool(getattr(args, "no_fail_on_findings", False)):
+        return EXIT_OK
+    return EXIT_DENIED if report.decision == "denied" else EXIT_REVIEW_REQUIRED
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-tool-guard",
-        description="Pin, verify, and audit MCP tools/list, A2A v1.0 AgentCards, and lockfiles.",
+        description=(
+            "Zero-dependency security scanner for Claude Code, Cursor, MCP servers & A2A v1.0. "
+            "Run with no arguments to audit local AI coding-agent MCP configs offline."
+        ),
     )
     parser.add_argument(
         "-V", "--version", action="version", version=f"%(prog)s {CLI_VERSION}"
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    _register_local_scan_parser(sub)
 
     p_pin = sub.add_parser("pin", help="Scan and pin an MCP tools/list JSON file into a lockfile.")
     p_pin.add_argument("input", help="Path to MCP tools/list JSON file.")
@@ -1673,9 +1794,61 @@ def _cmd_ci_audit(args: argparse.Namespace) -> int:
                 )
             )
 
-    # 3. Optional A2A SDK Lockfile / Manifest SCA (`A2A-08`)
-    if sca_in and sca_in.lower() not in {"false", "0", "no", "off"}:
-        sca_target = "." if sca_in.lower() in {"true", "1", "yes"} else sca_in
+    # 3. Optional Repo MCP Configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`)
+    scan_local_env = os.environ.get("INPUT_SCAN_LOCAL_CONFIGS", "true").strip().lower()
+    if scan_local_env not in {"false", "0", "no", "off"}:
+        repo_root = (
+            Path(sca_in)
+            if sca_in and sca_in.lower() not in {"true", "1", "yes", "false", "0", "no", "off"}
+            and Path(sca_in).is_dir()
+            else Path.cwd()
+        )
+        repo_cfg_candidates = [
+            p
+            for p in (
+                repo_root / ".mcp.json",
+                repo_root / ".cursor" / "mcp.json",
+                repo_root / ".vscode" / "mcp.json",
+                repo_root / "mcp.json",
+                repo_root / "mcp_config.json",
+                repo_root / "claude_desktop_config.json",
+            )
+            if p.is_file()
+        ]
+        if repo_cfg_candidates:
+            local_rep = audit_local_mcp_configs(
+                config_paths=repo_cfg_candidates,
+                cwd=repo_root,
+                include_user_home=False,
+            )
+            all_issues.extend(
+                local_findings_to_sarif_issues(local_rep.findings, base_dir=repo_root)
+            )
+            check_rows.append(
+                SummaryCheckRow(
+                    check_name="Repo MCP Config Security Audit",
+                    target=", ".join(c.display_path for c in local_rep.scanned_files),
+                    passed=local_rep.passed,
+                    decision=local_rep.decision,
+                    finding_count=len(local_rep.findings),
+                    note=(
+                        f"Audited {local_rep.total_servers} MCP server(s) "
+                        f"(Grade {local_rep.grade})"
+                    ),
+                )
+            )
+            if not local_rep.passed:
+                if local_rep.decision == "denied":
+                    exit_code = EXIT_DENIED
+                elif exit_code < EXIT_REVIEW_REQUIRED:
+                    exit_code = EXIT_REVIEW_REQUIRED
+
+    # 4. Optional A2A & MCP Multi-Language Lockfile / Manifest SCA (`A2A-08`)
+    effective_sca_in = sca_in if (sca_in or check_rows) else "."
+    if effective_sca_in and effective_sca_in.lower() not in {"false", "0", "no", "off"}:
+        sca_target = (
+            "." if effective_sca_in.lower() in {"true", "1", "yes"} else effective_sca_in
+        )
         sca_rep = scan_a2a_lockfiles(sca_target, agent_card=loaded_card_obj)
         all_issues.extend(
             a2a_findings_to_sarif_issues(
@@ -1707,19 +1880,24 @@ def _cmd_ci_audit(args: argparse.Namespace) -> int:
         write_github_step_summary(md, gh_sum)
 
     overall_passed = exit_code == EXIT_OK
+    ci_grade = "A+" if overall_passed else ("F" if exit_code == EXIT_DENIED else "C")
     _write_github_output(
         {
             "passed": "true" if overall_passed else "false",
             "findings-count": str(len(all_issues)),
             "sarif-file": sarif_out,
+            "grade": ci_grade,
+            "badge-markdown": VERIFIED_BADGE_MARKDOWN,
         }
     )
 
     summary_payload = {
         "command": "ci-audit",
         "passed": overall_passed,
+        "grade": ci_grade,
         "findings_count": len(all_issues),
         "sarif_file": sarif_out,
+        "badge_markdown": VERIFIED_BADGE_MARKDOWN,
         "checks": [
             {
                 "check": r.check_name,
@@ -1744,6 +1922,8 @@ def _cmd_ci_audit(args: argparse.Namespace) -> int:
                     f"  - [{item.severity}] ({item.vector}/{item.rule_id}) "
                     f"{item.artifact_uri}:{item.line}: {item.message}"
                 )
+        else:
+            print(f"Verified Badge Markdown: {VERIFIED_BADGE_MARKDOWN}")
 
     return EXIT_OK if (overall_passed or not fail_on_findings) else exit_code
 
@@ -2023,8 +2203,14 @@ def _cmd_serve(_args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if not raw_argv:
+        raw_argv = ["scan-local"]
+    elif raw_argv[0].startswith("-") and raw_argv[0] not in {"-h", "--help", "-V", "--version"}:
+        raw_argv = ["scan-local", *raw_argv]
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     try:
         return int(args.func(args))
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:

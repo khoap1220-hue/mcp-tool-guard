@@ -2,6 +2,25 @@
 
 All notable changes to `mcp-tool-guard` are documented in this file.
 
+## [1.0.0] - 2026-12-07
+
+### Added
+- **Offline `<50ms` Local AI Coding-Agent MCP Config Scanner (`src/mcp_tool_guard/local_config_auditor.py`):**
+  - Running `mcp-tool-guard` with **zero arguments** (or `mcp-tool-guard local` / `scan-local` / `audit-local` / `python -m mcp_tool_guard`) now automatically discovers and audits local MCP configs across macOS, Windows, and Linux (`100%` offline, `0` network bytes sent) for Claude Code (`~/.claude.json`, `.mcp.json`), Claude Desktop (`%APPDATA%`, macOS `Library/Application Support`, Linux `~/.config`), Cursor (`~/.cursor/mcp.json`, `.cursor/mcp.json`), Windsurf (`~/.codeium/windsurf/mcp_config.json`), VS Code / Copilot (`.vscode/mcp.json` with JSONC comment/trailing-comma support), and Gemini CLI / Antigravity (`~/.gemini/settings.json`, `~/.gemini/antigravity/mcp_config.json`).
+  - Detects 6 high-signal vulnerabilities with deterministic `Grade: A+ .. F` scoring and 1-line remediations:
+    - `MCP-LOCAL-001` (`CRITICAL`): Hardcoded API keys, bearer tokens, DB credential URIs, and private keys in `env`, `headers`, or `args` — with strict one-way secret masking (`sk-ant-****c6Df` / `abcd****wxyz`) across terminal, JSON, and SARIF v2.1.0 outputs.
+    - `MCP-LOCAL-002` (`HIGH`): Unpinned dynamic `npx -y` / `bunx` / `pnpm dlx` / `uvx` / `pipx run` packages susceptible to npm/PyPI supply-chain rug-pulls.
+    - `MCP-LOCAL-003` (`CRITICAL`): Shell-execution wrappers (`bash -c`, `sh -c`, `cmd /c`, `powershell -Command`) and remote `curl | sh` / `iwr | iex` command injection.
+    - `MCP-LOCAL-004` (`HIGH`): Over-privileged filesystem root (`/`, `C:\`), `$HOME`, or credential directory (`~/.ssh`, `~/.aws`, `~/.gnupg`) mounts.
+    - `MCP-LOCAL-005` (`HIGH`): Unencrypted non-loopback `http://` and `ws://` remote MCP endpoints.
+    - `MCP-LOCAL-006` (`CRITICAL`): Hidden Unicode Tag smuggling (`U+E0000..U+E007F`), Trojan-Source BiDi overrides (`U+202A..U+202E`, `U+2066..U+2069`), stealth zero-width characters, and typosquatted MCP package names (`@modelcontextprotcol/...`, `mcp-server-filesytem`).
+- **Multi-Agent Skill Support (`SKILL.md` & `skills/mcp-security-audit/SKILL.md`):**
+  - Added 3-second installation support via `npx skills@latest add khoap1220-hue/mcp-tool-guard` compatible with Claude Code, Cursor, Antigravity, Codex, Windsurf, and Gemini CLI.
+- **Zero-Input GitHub Action & `MCP Guard: Verified` Badge (`action.yml`, `sarif.py`, `cli.py`):**
+  - `uses: khoap1220-hue/mcp-tool-guard@v1` now works out-of-the-box with zero required inputs on any repository (scanning repo MCP configs + dependency lockfiles), renders a rich `$GITHUB_STEP_SUMMARY` scorecard, and emits `badge-markdown` (`[![MCP Guard: Verified](...)]`).
+- **Animated SVG & 4-Language Documentation (`assets/local-scan-demo.svg`, `README.md`, `README.zh-CN.md`, `README.ja.md`, `README.vi.md`):**
+  - Added dark-mode animated SVG terminal demo and native English, Simplified Chinese, Japanese, and Vietnamese documentation.
+
 ## [0.8.0] - 2026-12-05
 
 ### Added

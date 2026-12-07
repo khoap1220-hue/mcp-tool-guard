@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-tool-guard"
-version = "0.8.0"
-description = "Zero-dependency MCP & A2A v1.0.1 Post-Quantum security guardrails (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`): NIST FIPS 205 SLH-DSA-SHA2-128f Dual-Hybrid JWS, 8-tool stdio MCP server, live Well-Known JCS/JWKS auditing, 11-CVE lockfile SCA, capability attenuation, AP2/x402 mandate guard, SARIF v2.1.0, and 5-layer tool-poisoning scan."
+version = "1.0.0"
+description = "Zero-dependency security scanner, GitHub Action & Agent Skill for Claude Code, Cursor & MCP servers — catch leaked keys, npx -y rug-pulls & prompt injection offline in <50ms, plus NIST FIPS 205 SLH-DSA & A2A v1.0.1 guardrails."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -35,7 +35,7 @@ keywords = [
     "ai-agents",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

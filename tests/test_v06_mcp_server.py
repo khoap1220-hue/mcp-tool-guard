@@ -131,9 +131,9 @@ def _call_tool(
 
 
 def test_version_and_zero_runtime_dependencies_locked() -> None:
-    assert __version__ == "0.8.0"
+    assert __version__ == "1.0.0"
     pyproject_text = (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.8.0"' in pyproject_text
+    assert 'version = "1.0.0"' in pyproject_text
     assert "dependencies = []" in pyproject_text
     assert 'mcp-tool-guard-server = "mcp_tool_guard.mcp_server:main"' in pyproject_text
 
@@ -163,7 +163,7 @@ def test_protocol_negotiation_2025_2024_and_unknown_fallback() -> None:
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == expected
-        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "0.8.0"}
+        assert resp["result"]["serverInfo"] == {"name": "mcp-tool-guard", "version": "1.0.0"}
         assert srv.initialized is True
 
 
@@ -528,7 +528,7 @@ def test_in_memory_stdio_loop_supports_content_length_and_newline_frames() -> No
 
 def test_server_main_cli_version_and_help(capsys: Any) -> None:
     assert server_main(["--version"]) == 0
-    assert "mcp-tool-guard-server 0.8.0" in capsys.readouterr().out
+    assert "mcp-tool-guard-server 1.0.0" in capsys.readouterr().out
     assert server_main(["--help"]) == 0
     assert "8 read-only" in capsys.readouterr().out
 
@@ -619,7 +619,7 @@ def test_svg_assets_valid_xml_and_marketplace_branding() -> None:
     if server_json_path.exists():
         srv_meta = json.loads(server_json_path.read_text(encoding="utf-8"))
         assert srv_meta["name"] == "io.github.khoap1220-hue/mcp-tool-guard"
-        assert srv_meta["version"] == "0.8.0"
+        assert srv_meta["version"] == "1.0.0"
         assert len(srv_meta["description"]) <= 98
         pkg = srv_meta["packages"][0]
         assert pkg["registryType"] == "mcpb"

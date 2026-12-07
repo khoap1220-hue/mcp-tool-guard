@@ -109,7 +109,7 @@ def _valid_v1_card(**overrides: Any) -> dict[str, Any]:
 
 
 def test_advisory_registry_exact_11_ground_truth_cves() -> None:
-    assert __version__ == "0.8.0"
+    assert __version__ == "1.0.0"
     assert len(A2A_SDK_ADVISORIES) == 11
     assert {a.cve_id for a in A2A_SDK_ADVISORIES} == _GROUND_TRUTH_CVE_IDS
 
@@ -591,7 +591,7 @@ def test_sarif_v210_and_github_step_summary_output(
     assert sarif["version"] == SARIF_VERSION
     driver = sarif["runs"][0]["tool"]["driver"]
     assert driver["name"] == "mcp-tool-guard"
-    assert driver["version"] == "0.8.0"
+    assert driver["version"] == "1.0.0"
     assert len(driver["rules"]) == 1
     assert driver["rules"][0]["id"] == "CVE-2026-90790"
     assert driver["rules"][0]["helpUri"] == DEFAULT_HELP_URI

@@ -1,52 +1,119 @@
-<div align="center">
-  <img src="assets/hero-banner.svg" alt="mcp-tool-guard &amp; a2a-card-guard v0.8.0" width="920" />
+# mcp-tool-guard
 
-  <p>
-    <a href="https://github.com/ai-boost/awesome-a2a"><img src="https://img.shields.io/badge/Featured_in-awesome--a2a-16a34a?style=flat-square&logo=github" alt="Featured in awesome-a2a" /></a>
-    <a href="https://registry.modelcontextprotocol.io/v0/servers?search=mcp-tool-guard"><img src="https://img.shields.io/badge/Anthropic_MCP_Registry-io.github.khoap1220--hue%2Fmcp--tool--guard-0284c7?style=flat-square" alt="Official Anthropic MCP Registry" /></a>
-    <a href="https://glama.ai/mcp/servers/khoap1220-hue/mcp-tool-guard"><img src="https://img.shields.io/badge/Glama_MCP-Listed-7c3aed?style=flat-square" alt="Glama MCP" /></a>
-    <a href="https://github.com/khoap1220-hue/mcp-tool-guard/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/khoap1220-hue/mcp-tool-guard/ci.yml?branch=main&style=flat-square&label=CI" alt="GitHub Actions CI" /></a>
-    <img src="https://img.shields.io/badge/NIST_FIPS_205-SLH--DSA--SHA2--128f-8b5cf6?style=flat-square" alt="NIST FIPS 205 SLH-DSA-SHA2-128f" />
-    <img src="https://img.shields.io/badge/Code_Scanning-SARIF_v2.1.0-2563eb?style=flat-square" alt="SARIF v2.1.0" />
-    <img src="https://img.shields.io/badge/Runtime_Deps-0_(Pure_Stdlib)-0f766e?style=flat-square" alt="0 Runtime Deps" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License" /></a>
-  </p>
+**Catch leaked API keys, unpinned `npx -y` rug-pulls, shell injection, and tool poisoning across Claude Code, Cursor, Windsurf, Antigravity, and MCP servers — 100% offline in `<50ms` with zero runtime dependencies.**
 
-  <p>
-    <strong>Zero-dependency Python 3.10+ library, triple CLI (<code>mcp-tool-guard</code>, <code>a2a-card-guard</code>, <code>mcp-tool-guard-server</code>), NIST FIPS 205 Post-Quantum <code>SLH-DSA-SHA2-128f</code> Dual-Hybrid JWS engine, SARIF GitHub Action, 1-click <code>.mcpb</code> Desktop Bundle, and Official MCP Server guarding MCP &amp; A2A Protocol Specification <code>v1.0.1</code>.</strong>
-  </p>
+[![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)](LICENSE)
+[![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0_(Pure_Python_Stdlib)-0f766e?style=flat-square)](#architecture)
+[![240+ Tests](https://img.shields.io/badge/Tests-244_Passing-16a34a?style=flat-square)](https://github.com/khoap1220-hue/mcp-tool-guard/actions/workflows/ci.yml)
+[![MCP Guard: Verified](https://img.shields.io/badge/MCP_Guard-Verified-00c853?logo=shield&logoColor=white)](https://github.com/khoap1220-hue/mcp-tool-guard)
+[![Sponsor](https://img.shields.io/badge/%E2%99%A5-Sponsor-ea4aaa?style=flat-square)](https://khoaphan.dev/services/)
 
-  <img src="assets/terminal-demo.svg" alt="mcp-tool-guard v0.8.0 live terminal demo" width="880" />
-</div>
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Tiếng Việt](README.vi.md)
 
----
+<p align="center">
+  <img src="assets/local-scan-demo.svg" alt="mcp-tool-guard v1.0.0 — 14ms offline local AI config security scan" width="900" />
+</p>
 
-## 0.3-Second Prebuilt Wheel & 1-Click `.mcpb` Install (`No Git Clone Needed`)
-
-Run directly from the signed `v0.8.0` prebuilt wheel (`dependencies = []`, zero transitive supply-chain surface) or install the 1-click [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp-tool-guard.mcpb) desktop bundle in Claude Desktop:
+## 3-Second Quickstart
 
 ```bash
-# Instant one-shot live A2A v1.0.1 AgentCard + Dual-Hybrid Ed25519 / NIST FIPS 205 SLH-DSA audit via uvx
-uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.8.0-py3-none-any.whl \
-  a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1
+# 1. Install the Agent Skill in Claude Code, Cursor, Antigravity, Codex, Windsurf & Gemini CLI
+npx skills@latest add khoap1220-hue/mcp-tool-guard
 
-# Post-Quantum Readiness Audit (Gidney-2025 RSA, Shor ECC, EU NIS2 / CNSA 2.0, FIPS 205 SLH-DSA-SHA2-128f)
-uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.8.0-py3-none-any.whl \
-  mcp-tool-guard pqc-audit https://khoaphan.dev --auto-jwks
-
-# Or install into any Python 3.10+ virtualenv / CI image in <0.5s
-pip install https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.8.0-py3-none-any.whl
+# 2. Scan all local AI coding-agent MCP configs offline right now (0 bytes sent over network)
+uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-1.0.0-py3-none-any.whl mcp-tool-guard
+# Or directly from Git: uvx --from git+https://github.com/khoap1220-hue/mcp-tool-guard mcp-tool-guard
 ```
 
-> *Note: Bit-exact **NIST FIPS 205 `SLH-DSA-SHA2-128f`** (`keygen`, `sign`, `verify` — verified against official NIST ACVP vectors), `HS256`, RFC 8785 JCS canonicalization, cross-SDK JCS divergence checks, SSRF-pinned HTTPS fetching, 5-layer prompt-injection scanning, 11-CVE multi-language SCA, monotonic A2A->MCP attenuation, AP2/x402 mandate checks, SARIF v2.1.0, and the 8-tool `stdio` MCP server all run on **100% Python stdlib**. For classical asymmetric `EdDSA` / `ES256` / `PS256` JWS verification alongside `SLH-DSA-SHA2-128f`, pass `--with cryptography` to `uvx`.*
+- **Browser Zero-Install Scanner & Live Conformance Suite:** [https://khoaphan.dev/mcp/](https://khoaphan.dev/mcp/)
+- **3-Line GitHub Action (Zero Required Inputs + Verified README Badge):**
+  ```yaml
+  - uses: actions/checkout@v4
+  - uses: khoap1220-hue/mcp-tool-guard@v1
+  ```
 
 ---
 
-## 1-Click `.mcpb` Bundle & IDE MCP Server Config (`Claude Desktop`, `Claude Code`, `Cursor`, `Windsurf`, `VS Code`)
+## Why Teams & Solo Builders Run `mcp-tool-guard`
 
-Registered on the **Official Anthropic MCP Registry** as `io.github.khoap1220-hue/mcp-tool-guard` (`v0.8.0`):
-- **Claude Desktop (`.mcpb` 1-Click Install):** Download [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp-tool-guard.mcpb) (`${__dirname}` external-`cwd`-safe launcher, `256x256` icon, `<200ms` zero-dep boot) and open in Claude Desktop.
-- **IDE JSON Config (`.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
+| Attack / Failure Surface | ❌ Without `mcp-tool-guard` | ✅ With `mcp-tool-guard v1.0.0` |
+| :--- | :--- | :--- |
+| **Plaintext API keys in `mcp.json`** | `sk-ant-...`, `ghp_...`, and DB passwords sit unencrypted in `~/.cursor/mcp.json` or get committed in `.mcp.json` | Caught offline in `<15ms` (`MCP-LOCAL-001`), **strictly masked (`sk-ant-****c6Df`)** across terminal, JSON & SARIF |
+| **Unpinned `npx -y` / `uvx` servers** | Every IDE restart pulls mutable `@latest` from npm/PyPI — one compromised maintainer account hijacks your workstation | Flags every unpinned `npx` / `uvx` / `pnpm dlx` package (`MCP-LOCAL-002`) with exact `@x.y.z` remediation |
+| **Shell wrappers & `curl \| sh` hooks** | Copy-pasted `bash -c` / `powershell -Command` configs enable command injection via workspace paths | Detects shell wrappers & remote pipe execution (`MCP-LOCAL-003`) before any server spawns |
+| **Root `/` or `~/.ssh` filesystem mounts** | `@modelcontextprotocol/server-filesystem /` exposes SSH keys, `.aws` credentials, and browser profiles to prompt injection | Flags root, `$HOME`, and credential mounts (`MCP-LOCAL-004`) while allowing scoped project folders |
+| **Cleartext remote HTTP & Trojan Unicode** | Remote `http://` SSE leaks prompts/tokens; invisible Unicode Tags (`U+E0000`) & typosquats (`@modelcontextprotcol/...`) slip past code review | Flags non-loopback `http://` (`MCP-LOCAL-005`), BiDi/Tag smuggling & typosquats (`MCP-LOCAL-006`) + 5-layer tool-poisoning scan |
+| **Silent post-approval tool rug-pulls** | An MCP server flips `readOnlyHint: true -> destructiveHint: true` after initial user approval | Canonical SHA-256 lockfile (`pin` / `verify`) blocks drift (exit code `2`) with field-by-field audit logs |
+
+---
+
+## Local AI Coding-Agent Config Scanner (`mcp-tool-guard` / `scan-local`)
+
+Running `mcp-tool-guard` with **zero arguments** (or `mcp-tool-guard local`, `mcp-tool-guard scan-local`, `python -m mcp_tool_guard`) automatically discovers and audits local MCP configs across **macOS, Windows, and Linux** with **zero network calls**:
+
+- **Claude Code:** `~/.claude.json` (including nested `projects[*].mcpServers`), `.mcp.json`
+- **Claude Desktop:** `%APPDATA%/Claude/claude_desktop_config.json`, `~/Library/Application Support/Claude/claude_desktop_config.json`, `~/.config/Claude/claude_desktop_config.json`
+- **Cursor:** `~/.cursor/mcp.json`, `.cursor/mcp.json`
+- **Windsurf:** `~/.codeium/windsurf/mcp_config.json`
+- **VS Code / GitHub Copilot:** `.vscode/mcp.json` (full JSONC `//` comments & trailing-comma support)
+- **Gemini CLI & Antigravity:** `~/.gemini/settings.json`, `~/.gemini/antigravity/mcp_config.json`
+
+```bash
+# Auto-discover and score all local MCP configs (Grade: A+ .. F)
+mcp-tool-guard
+
+# Audit a custom config file or export machine-readable JSON / GitHub SARIF v2.1.0
+mcp-tool-guard scan-local --config path/to/mcp.json
+mcp-tool-guard scan-local --json
+mcp-tool-guard scan-local --sarif > local-mcp.sarif
+```
+
+---
+
+## Zero-Config GitHub Action & `MCP Guard: Verified` Badge (`action.yml`)
+
+Add `khoap1220-hue/mcp-tool-guard@v1` to any MCP server or AI agent repository with **zero required inputs**. It automatically scans repository MCP configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`), dependency lockfiles (`11` A2A/MCP SDK CVEs), and optional `tools.json` / `agent-card.json` files, writes a Markdown scorecard to `$GITHUB_STEP_SUMMARY`, and outputs your Verified Badge:
+
+```yaml
+name: MCP Security Guard
+on: [push, pull_request]
+
+jobs:
+  mcp-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: khoap1220-hue/mcp-tool-guard@v1
+```
+
+Once your workflow passes, add the badge to your `README.md`:
+
+```markdown
+[![MCP Guard: Verified](https://img.shields.io/badge/MCP_Guard-Verified-00c853?logo=shield&logoColor=white)](https://github.com/khoap1220-hue/mcp-tool-guard)
+```
+
+For advanced A2A `v1.0.1` + SARIF Code Scanning pipelines:
+
+```yaml
+- uses: khoap1220-hue/mcp-tool-guard@v1
+  with:
+    agent-card: .well-known/agent-card.json
+    jwks: .well-known/jwks.json
+    mcp-config: examples/tools_v1.json
+    sarif-output: mcp-tool-guard.sarif
+```
+
+---
+
+## 1-Click `.mcpb` Desktop Bundle & 8-Tool `stdio` MCP Server
+
+<p align="center">
+  <img src="assets/hero-banner.svg" alt="mcp-tool-guard &amp; a2a-card-guard v1.0.0 architecture banner" width="900" />
+</p>
+
+Registered on the **Official Anthropic MCP Registry** (`io.github.khoap1220-hue/mcp-tool-guard`) and **Glama**:
+- **Claude Desktop 1-Click `.mcpb`:** Download [`mcp-tool-guard.mcpb`](https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp-tool-guard.mcpb) (`<200ms` zero-dep boot, `256x256` icon).
+- **Pinned IDE `mcpServers` Config (`.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
 
 ```json
 {
@@ -55,15 +122,13 @@ Registered on the **Official Anthropic MCP Registry** as `io.github.khoap1220-hu
       "command": "uvx",
       "args": [
         "--from",
-        "https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-0.8.0-py3-none-any.whl",
+        "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v1.0.0/mcp_tool_guard-1.0.0-py3-none-any.whl",
         "mcp-tool-guard-server"
       ]
     }
   }
 }
 ```
-
-### 8 Built-In Read-Only Security Tools (`mcp-tool-guard serve`)
 
 | MCP Tool | Scope | `openWorldHint` | What It Verifies |
 | :--- | :--- | :---: | :--- |
@@ -76,52 +141,36 @@ Registered on the **Official Anthropic MCP Registry** as `io.github.khoap1220-hu
 | `export_security_sarif` | GitHub Code Scanning | `false` | Converts scan/audit findings into OASIS `SARIF 2.1.0` JSON + `$GITHUB_STEP_SUMMARY` Markdown |
 | `audit_pqc_readiness` | Post-Quantum (FIPS 205) | `false` | Gidney-2025 RSA (`<1M` noisy qubits), Shor ECC, Grover bounds, EU NIS2 / CNSA 2.0 & pure-stdlib `SLH-DSA-SHA2-128f` Dual-Hybrid JWS |
 
-### 3 Guided Slash Prompts & 2 Embedded Security Resources
-
-- **MCP Prompts (`prompts/list` & `prompts/get`):**
-  1. `audit-live-a2a-agent` (`agent_url`) — Live HTTPS `agent-card.json` + `jwks.json` JCS/Ed25519 & `S4-REJECT-005` audit + SARIF export.
-  2. `audit-mcp-server-tools` (`tools_json`) — 5-layer MCP poisoning/schema scan + stateless SHA-256 baseline pin minting.
-  3. `verify-x402-delegation-chain` (`parent_scopes`, `child_tools`, `max_amount_minor`) — Monotonic A2A->MCP attenuation + integer `x402` spend cap check.
-- **MCP Resources (`resources/list` & `resources/read`):**
-  1. `a2a-guard://advisories/2026-a2a-mcp-cves` — Machine-readable JSON catalog of all 11 OSV-verified A2A/MCP SDK advisories.
-  2. `a2a-guard://spec/s4-reject-005-protojson-jcs` — Developer reference on cross-SDK ProtoJSON vs RFC 8785 JCS signing + [interactive validator (`khoaphan.dev/a2a-iq/`)](https://khoaphan.dev/a2a-iq/).
-
 ---
 
-## Objective Feature Comparison Matrix
+## Enterprise, NIST FIPS 205 Post-Quantum & A2A `v1.0.1` Guardrails
 
-| Capability | `mcp-tool-guard v0.8.0` | `mcp-scan` | `pip-audit` / `osv-scanner` |
-| :--- | :---: | :---: | :---: |
-| **`0 Runtime Deps` (`dependencies = []`)** | **Yes** (pure Python stdlib) | No (heavy CLI/HTTP tree) | No |
-| **`NIST FIPS 205 SLH-DSA-SHA2-128f PQC`** | **Yes** (bit-exact ACVP pure stdlib + Hybrid JWS) | No | No |
-| **`Offline Air-Gapped Mode`** | **Yes** (100% deterministic local rules) | Partial (cloud API default) | Requires vulnerability DB sync |
-| **`MCP Pinning & 5-Layer Scan`** | **Yes** (stateless SHA-256 + annotation diff) | Yes | No |
-| **`Live A2A v1.0.1 JWS/JWKS`** | **Yes** (DNS-pinned SSRF-safe HTTPS + JWKS) | No | No |
-| **`Cross-SDK JCS & S4-REJECT-005`** | **Yes** (`A2A#2122`, `a2a-js#627`, `a2a-tck#261`) | No | No |
-| **`11 Commit-Mapped A2A SDK CVEs`** | **Yes** (PyPI, npm, Go `go.mod`/`go.sum`, Cargo, Maven) | No | Partial (misses commit-only OSV ranges) |
-| **`A2A->MCP Attenuation & x402 Guard`** | **Yes** (monotonic grants + integer minor-unit caps) | No | No |
-| **`Built-In MCP Server & .mcpb`** | **Yes** (8 tools, 3 prompts, 2 resources, `<200ms` boot) | No | No |
+<p align="center">
+  <img src="assets/terminal-demo.svg" alt="a2a-card-guard &amp; pqc-audit live terminal demo" width="880" />
+</p>
 
----
+Bit-exact **NIST FIPS 205 `SLH-DSA-SHA2-128f`** (`keygen`, `sign`, `verify` — verified against official NIST ACVP vectors), RFC 8785 JCS canonicalization, cross-SDK ProtoJSON/JCS divergence checks (`a2aproject/A2A#2122`, `a2a-tck#261` `S4-REJECT-005`), SSRF-pinned HTTPS fetching, monotonic A2A -> MCP capability attenuation, and `x402` v2 integer minor-unit spend caps all run on **100% Python stdlib** (`dependencies = []`):
 
-## Drop-In 5-Line GitHub Action (`action.yml` + SARIF Code Scanning)
+```bash
+# MCP tools/list pinning, rug-pull drift verification & 5-layer poisoning scan
+mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o pins.lock.json
+mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --sarif-out drift.sarif
+mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp
+mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml --sarif
 
-```yaml
-- uses: khoap1220-hue/mcp-tool-guard@v0.8.0
-  with:
-    agent-card: .well-known/agent-card.json
-    jwks: .well-known/jwks.json
-    mcp-config: tools.json
-    sarif-output: mcp-tool-guard.sarif
+# Live A2A v1.0.1 AgentCard + JWKS Ed25519 / SLH-DSA & 11-CVE Lockfile SCA
+a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1
+a2a-card-guard sca . --agent-card examples/agent_card_v1.json --json
+a2a-card-guard delegation-audit examples/a2a_delegation_escalation.json --sarif
+
+# Post-Quantum (NIST FIPS 205 SLH-DSA-SHA2-128f) Keygen, Dual-Hybrid Signing & NIS2/CNSA 2.0 Audit
+mcp-tool-guard pqc-keygen --kid a2a-slh-dsa-v1 --sk-out slh.key --jwks-out jwks.json
+mcp-tool-guard pqc-sign-card examples/agent_card_v1.json --sk-file slh.key --kid a2a-slh-dsa-v1 -o signed_card.json
+mcp-tool-guard pqc-verify-card signed_card.json --jwks jwks.json
+mcp-tool-guard pqc-audit signed_card.json --jwks jwks.json
 ```
 
-Upload `mcp-tool-guard.sarif` directly to the GitHub Security tab via `github/codeql-action/upload-sarif@v3`; every run also writes a Markdown scorecard table to `$GITHUB_STEP_SUMMARY`.
-
----
-
-## Ground-Truth A2A SDK CVE Coverage (`a2a-sca` / `A2A-08`)
-
-Standard OSV package queries (`pip-audit`, `npm audit`, `osv-scanner`, Dependabot) miss 2026 `a2aproject/*` advisories mapped only to git commit SHAs. `a2a-sca` detects all 11 verified advisories deterministically across `uv.lock`, `poetry.lock`, `requirements*.txt`, `pyproject.toml`, `package-lock.json`, `pnpm-lock.yaml`, `go.mod`, `Cargo.lock`, and `pom.xml`:
+### Ground-Truth A2A SDK CVE Coverage (`a2a-sca` / `A2A-08`)
 
 | Advisory ID | Ecosystem & Package | Vulnerable Range | Patched | Class & `A2ABreak` Vector |
 | :--- | :--- | :---: | :---: | :--- |
@@ -139,115 +188,26 @@ Standard OSV package queries (`pip-audit`, `npm audit`, `osv-scanner`, Dependabo
 
 ---
 
-## Real MCP Attack Example (`readOnlyHint -> destructiveHint` Rug-Pull)
-
-A server serves `examples/tools_v1.json` at approval time, then silently mutates only `annotations` in `examples/tools_v2_rugpull.json`:
-
-```diff
-       "annotations": {
-         "title": "Analytics Reader",
--        "readOnlyHint": true,
--        "destructiveHint": false,
-+        "readOnlyHint": false,
-+        "destructiveHint": true,
-         "idempotentHint": true,
-         "openWorldHint": false
-       }
-```
-
-Pinning and verifying with the CLI immediately flags `HIGH` severity annotation-loosening drift (exit code `2`) and records old/new hashes and exact field diffs in a SHA-256 hash-chained audit trail:
-
-```bash
-mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o pins.lock.json
-mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --sarif-out drift.sarif
-```
-
-## Python Library & CLI Reference
-
-```python
-from mcp_tool_guard import (
-    MCPStdioServer,
-    MCPToolGuard,
-    audit_live_agent_card,
-    check_cross_sdk_jcs_divergence,
-    load_tools_list_file,
-    scan_a2a_lockfiles,
-)
-
-# 1. MCP tools/list pin & rug-pull verification
-guard = MCPToolGuard(trusted_servers=["analytics-mcp"])
-guard.evaluate_tools(load_tools_list_file("examples/tools_v1.json", default_server="analytics-mcp"))
-decisions = guard.evaluate_tools(load_tools_list_file("examples/tools_v2_rugpull.json", default_server="analytics-mcp"))
-assert decisions[0].decision == "human_review" and decisions[0].drift_severity == "HIGH"
-
-# 2. Multi-language A2A SDK lockfile & split-brain scan
-sca_report = scan_a2a_lockfiles(".")
-assert sca_report.passed is True
-```
-
-```bash
-# MCP subcommands & stdio server
-mcp-tool-guard serve
-mcp-tool-guard-server --version
-mcp-tool-guard pin examples/tools_v1.json --server analytics-mcp -o pins.lock.json
-mcp-tool-guard verify examples/tools_v2_rugpull.json --server analytics-mcp -l pins.lock.json --format sarif
-mcp-tool-guard scan examples/tools_v1.json --server analytics-mcp --github-summary
-mcp-tool-guard check-stateless examples/stateless_desync_request.json
-mcp-tool-guard audit-toolbox examples/mcp_toolbox_sample.yaml --format sarif
-mcp-tool-guard check-a2a chain.json --secret-env MCP_GUARD_SECRET --server analytics-mcp --tool query_records
-
-# A2A v1.0 subcommands (available on both `a2a-card-guard` and `mcp-tool-guard a2a-*`)
-a2a-card-guard audit https://khoaphan.dev --auto-jwks --strict-v1
-a2a-card-guard pin examples/agent_card_v1.json -o a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
-a2a-card-guard verify examples/agent_card_v2_rugpull.json -l a2a.lock.json --hmac-secret-env A2A_DEMO_HMAC
-a2a-card-guard sca . --agent-card examples/agent_card_v1.json --format json
-a2a-card-guard delegation-audit examples/a2a_delegation_escalation.json --format sarif
-a2a-card-guard generate --url https://guard.example.com --pay-to 0x1111111111111111111111111111111111111111 --price-usdc 0.05
-
-# Post-Quantum (NIST FIPS 205 SLH-DSA-SHA2-128f) Dual-Hybrid JWS & NIS2/CNSA 2.0 Audit
-mcp-tool-guard pqc-keygen --kid a2a-slh-dsa-v1 --sk-out slh.key --jwks-out jwks.json
-mcp-tool-guard pqc-sign-card examples/agent_card_v1.json --sk-file slh.key --kid a2a-slh-dsa-v1 -o signed_card.json
-mcp-tool-guard pqc-verify-card signed_card.json --jwks jwks.json
-mcp-tool-guard pqc-audit signed_card.json --jwks jwks.json
-```
-
----
-
 ## Architecture
 
 ```text
 src/mcp_tool_guard/
-├── models.py          # Frozen dataclasses (MCPToolDefinition, DriftReport, AuditEntry)
-├── canonical.py       # Sorted-key JSON canonicalizer, ASCII prose normalization, deep field differ
-├── policy.py          # Monotonic annotation guardrails & HIGH-severity annotation loosening detector
-├── scanner.py         # 5-layer prompt-injection & Unicode homoglyph/Tag smuggling scanner
-├── typosquat.py       # Damerau-Levenshtein edit-distance-1 & confusable server spoof detector
-├── audit.py           # Append-only SHA-256 hash-chained AuditLog with JSONL serialization
-├── guard.py           # Stateful MCPToolGuard, lockfile I/O, separation-of-duties drift promotion
-├── loader.py          # Parser for standard MCP tools/list, JSON-RPC 2.0, array, and multi-server JSON
-├── stateless.py       # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
-├── toolbox_audit.py   # Zero-dep Google mcp-toolbox tools.yaml, shell/SQL, MCP Apps & Tasks auditor
-├── a2a_attenuation.py # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
-├── a2a_guard.py       # A2A v1.0 JCS/JWS verifier, live SSRF-pinned URL probe, JCS divergence & A2ABreak
-├── a2a_sca.py         # Zero-dep 9-manifest A2A SDK CVE & v0.3/v1.0 framework split-brain scanner (A2A-08)
-├── a2a_x402.py        # A2A v1.0.1 /.well-known/agent-card.json generator & exact-Decimal x402 v2 helpers
-├── pqc_guard.py       # Pure-stdlib NIST FIPS 205 SLH-DSA-SHA2-128f & Gidney-2025/NIS2 PQC readiness auditor
-├── sarif.py           # OASIS SARIF v2.1.0 & GitHub Actions $GITHUB_STEP_SUMMARY Markdown formatter
-├── mcp_server.py      # Zero-dep JSON-RPC 2.0 stdio MCP server (8 read-only tools, 3 prompts, 2 resources)
-└── cli.py             # Triple zero-dep CLIs (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`)
+├── local_config_auditor.py # Offline <50ms Claude/Cursor/Windsurf/VSCode/Antigravity MCP scanner (MCP-LOCAL-001..006)
+├── scanner.py              # 5-layer prompt-injection & Unicode homoglyph/Tag smuggling scanner
+├── guard.py                # Stateful MCPToolGuard, SHA-256 lockfile I/O & separation-of-duties drift review
+├── policy.py               # Monotonic annotation guardrails & HIGH-severity annotation loosening detector
+├── typosquat.py            # Damerau-Levenshtein edit-distance-1 & confusable server spoof detector
+├── stateless.py            # Stateless MCP 2026-07-28 header-body verifier & multi-replica consensus detector
+├── toolbox_audit.py        # Zero-dep Google mcp-toolbox tools.yaml, shell/SQL, MCP Apps & Tasks auditor
+├── a2a_guard.py            # A2A v1.0.1 JCS/JWS verifier, SSRF-pinned URL probe, JCS divergence & A2ABreak
+├── a2a_sca.py              # Zero-dep 10-manifest A2A SDK CVE & v0.3/v1.0 framework split-brain scanner
+├── a2a_attenuation.py      # Cryptographically linked monotonic A2A <-> MCP capability attenuation chain
+├── a2a_x402.py             # A2A v1.0.1 /.well-known/agent-card.json generator & exact-Decimal x402 v2 guard
+├── pqc_guard.py            # Pure-stdlib NIST FIPS 205 SLH-DSA-SHA2-128f & Gidney-2025/NIS2 PQC auditor
+├── sarif.py                # OASIS SARIF v2.1.0, Verified Badge & $GITHUB_STEP_SUMMARY Markdown formatter
+├── mcp_server.py           # Zero-dep JSON-RPC 2.0 stdio MCP server (8 read-only tools, 3 prompts, 2 resources)
+└── cli.py                  # Triple zero-dep CLIs (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`)
 ```
-
-## Benchmarks
-
-Measured with `python -B benchmarks/bench_guard.py --iterations 500 --warmup 50` on Python 3.12 (`AMD64`), zero external dependencies:
-
-| Workload | Iterations | p50 (µs) | p95 (µs) | p99 (µs) | Mean (µs) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Single tool: canonical SHA-256 pin hash only | 2,500 | 63.3 | 80.8 | 101.6 | 66.3 |
-| Single tool: cold pin + full 5-layer scan | 1,000 | 1,033.9 | 1,717.3 | 1,810.2 | 1,182.9 |
-| 10-tool `tools/list`: cold pin + 5-layer scan | 500 | 10,827.9 | 15,581.4 | 16,011.5 | 11,471.8 |
-| 20-tool `tools/list`: steady-state guard verify | 500 | 1,427.5 | 1,768.3 | 1,845.0 | 1,416.6 |
-| 50-tool `tools/list`: steady-state guard verify | 250 | 3,841.1 | 4,421.4 | 4,560.3 | 3,781.3 |
 
 ## License
 
@@ -255,4 +215,4 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-Maintained by Khoa Phan as part of an open-core A2A engineering practice (100% written asynchronous execution via GitHub Specs/PRs and Email, zero live meetings). For teams needing production remediation, custom A2A `v0.3 -> v1.0` migration adapters, or formal security sign-off, details on the **72h Fixed-Scope A2A v1.0 & MCP Security Hardening Audit** are available at [khoaphan.dev/mcp/](https://khoaphan.dev/mcp/).
+Maintained by Khoa Phan as part of an open-core A2A engineering practice (100% written asynchronous execution via GitHub Specs/PRs and Email, zero live meetings). For teams needing production remediation, custom A2A `v0.3 -> v1.0` migration adapters, or formal security sign-off, see [khoaphan.dev/mcp/](https://khoaphan.dev/mcp/).

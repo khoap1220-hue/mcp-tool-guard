@@ -18,6 +18,11 @@ SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
 SARIF_VERSION = "2.1.0"
 DEFAULT_HELP_URI = "https://khoaphan.dev/mcp/"
 REPO_INFORMATION_URI = "https://github.com/khoap1220-hue/mcp-tool-guard"
+VERIFIED_BADGE_MARKDOWN = (
+    "[![MCP Guard: Verified]"
+    "(https://img.shields.io/badge/MCP_Guard-Verified-00c853?logo=shield&logoColor=white)]"
+    "(https://github.com/khoap1220-hue/mcp-tool-guard)"
+)
 
 
 @dataclass(frozen=True)
@@ -161,7 +166,7 @@ def build_sarif_report(
     issues: Sequence[SarifIssue],
     *,
     tool_name: str = "mcp-tool-guard",
-    tool_version: str = "0.8.0",
+    tool_version: str = "1.0.0",
     help_uri: str = DEFAULT_HELP_URI,
 ) -> dict[str, Any]:
     """Construct a valid OASIS / GitHub Code Scanning SARIF v2.1.0 JSON document."""
@@ -265,7 +270,7 @@ def render_github_step_summary(
     checks: Sequence[SummaryCheckRow],
     issues: Sequence[SarifIssue],
     *,
-    tool_version: str = "0.8.0",
+    tool_version: str = "1.0.0",
     help_uri: str = DEFAULT_HELP_URI,
 ) -> str:
     """Render a concise GitHub Actions ``$GITHUB_STEP_SUMMARY`` Markdown scorecard."""
@@ -277,9 +282,15 @@ def render_github_step_summary(
     lines: list[str] = [
         f"## MCP & A2A v1.0 Security Guard (`v{tool_version}`) — {overall_badge}",
         "",
-        "| Check | Target | Status | Findings | Details |",
-        "| :--- | :--- | :---: | ---: | :--- |",
     ]
+    if all_passed:
+        lines.extend([VERIFIED_BADGE_MARKDOWN, ""])
+    lines.extend(
+        [
+            "| Check | Target | Status | Findings | Details |",
+            "| :--- | :--- | :---: | ---: | :--- |",
+        ]
+    )
 
     for row in checks:
         status_txt = "PASS" if row.passed else row.decision.upper()
@@ -315,6 +326,31 @@ def render_github_step_summary(
         if len(issues) > 50:
             extra = len(issues) - 50
             lines.append(f"| INFO | - | - | - | +{extra} additional finding(s) in SARIF |")
+        lines.extend(
+            [
+                "",
+                "### Unlock `MCP Guard: Verified` README Badge",
+                "",
+                "Resolve the findings above so CI turns green, then add this badge to `README.md`:",
+                "",
+                "```markdown",
+                VERIFIED_BADGE_MARKDOWN,
+                "```",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "### Add Verified Badge to `README.md`",
+                "",
+                "Copy-paste into your repository `README.md`:",
+                "",
+                "```markdown",
+                VERIFIED_BADGE_MARKDOWN,
+                "```",
+            ]
+        )
 
     lines.extend(
         [

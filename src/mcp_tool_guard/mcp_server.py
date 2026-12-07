@@ -1,4 +1,4 @@
-"""Zero-dependency JSON-RPC 2.0 ``stdio`` MCP server for ``mcp-tool-guard`` (``v0.8.0``).
+"""Zero-dependency JSON-RPC 2.0 ``stdio`` MCP server for ``mcp-tool-guard`` (``v1.0.0``).
 
 Exposes 8 strictly read-only A2A ``v1.0.1``, Post-Quantum (NIST FIPS 205), & MCP security
 auditing tools, 3 guided slash prompts, and 2 built-in reference resources over standard
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 SERVER_NAME = "mcp-tool-guard"
-SERVER_VERSION = "0.8.0"
+SERVER_VERSION = "1.0.0"
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
