@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/p/mcp-tool-guard
+      url: https://pypi.org/p/argonmesh-mcp-guard
     permissions:
       id-token: write
       contents: read

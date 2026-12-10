@@ -3,7 +3,7 @@ requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mcp-tool-guard"
+name = "argonmesh-mcp-guard"
 version = "1.0.0"
 description = "Zero-dependency security scanner, GitHub Action & Agent Skill for Claude Code, Cursor & MCP servers — catch leaked keys, npx -y rug-pulls & prompt injection offline in <50ms, plus NIST FIPS 205 SLH-DSA & A2A v1.0.1 guardrails."
 readme = "README.md"
@@ -54,6 +54,7 @@ dev = [
 ]
 
 [project.scripts]
+argonmesh-mcp-guard = "mcp_tool_guard.cli:main"
 mcp-tool-guard = "mcp_tool_guard.cli:main"
 a2a-card-guard = "mcp_tool_guard.cli:main_a2a"
 mcp-tool-guard-server = "mcp_tool_guard.mcp_server:main"
