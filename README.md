@@ -2,6 +2,7 @@
 
 **Catch leaked API keys, unpinned `npx -y` rug-pulls, shell injection, and tool poisoning across Claude Code, Cursor, Windsurf, Antigravity, and MCP servers — 100% offline in `<50ms` with zero runtime dependencies.**
 
+[![PyPI: argonmesh-mcp-guard v1.0.0](https://img.shields.io/pypi/v/argonmesh-mcp-guard?style=flat-square&color=2563eb)](https://pypi.org/project/argonmesh-mcp-guard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)](LICENSE)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0_(Pure_Python_Stdlib)-0f766e?style=flat-square)](#architecture)
 [![240+ Tests](https://img.shields.io/badge/Tests-244_Passing-16a34a?style=flat-square)](https://github.com/khoap1220-hue/mcp-tool-guard/actions/workflows/ci.yml)
@@ -17,12 +18,16 @@
 ## 3-Second Quickstart
 
 ```bash
-# 1. Install the Agent Skill in Claude Code, Cursor, Antigravity, Codex, Windsurf & Gemini CLI
-npx skills@latest add khoap1220-hue/mcp-tool-guard
+# 1. Install from PyPI (exposes `argonmesh-mcp-guard`, `mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`)
+pip install argonmesh-mcp-guard
 
 # 2. Scan all local AI coding-agent MCP configs offline right now (0 bytes sent over network)
-uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/download/mcp_tool_guard-1.0.0-py3-none-any.whl mcp-tool-guard
-# Or directly from Git: uvx --from git+https://github.com/khoap1220-hue/mcp-tool-guard mcp-tool-guard
+argonmesh-mcp-guard
+# Or zero-install via uvx (pinned to v1.0.0 on PyPI):
+uvx --from argonmesh-mcp-guard==1.0.0 mcp-tool-guard
+
+# 3. Install the Agent Skill in Claude Code, Cursor, Antigravity, Codex, Windsurf & Gemini CLI
+npx skills@latest add khoap1220-hue/mcp-tool-guard
 ```
 
 - **Browser Zero-Install Scanner & Live Conformance Suite:** [https://khoaphan.dev/mcp/](https://khoaphan.dev/mcp/)
@@ -49,7 +54,7 @@ uvx --from https://github.com/khoap1220-hue/mcp-tool-guard/releases/latest/downl
 
 ## Local AI Coding-Agent Config Scanner (`mcp-tool-guard` / `scan-local`)
 
-Running `mcp-tool-guard` with **zero arguments** (or `mcp-tool-guard local`, `mcp-tool-guard scan-local`, `python -m mcp_tool_guard`) automatically discovers and audits local MCP configs across **macOS, Windows, and Linux** with **zero network calls**:
+Running `argonmesh-mcp-guard` or `mcp-tool-guard` with **zero arguments** (or `mcp-tool-guard local`, `mcp-tool-guard scan-local`, `python -m mcp_tool_guard`) automatically discovers and audits local MCP configs across **macOS, Windows, and Linux** with **zero network calls**:
 
 - **Claude Code:** `~/.claude.json` (including nested `projects[*].mcpServers`), `.mcp.json`
 - **Claude Desktop:** `%APPDATA%/Claude/claude_desktop_config.json`, `~/Library/Application Support/Claude/claude_desktop_config.json`, `~/.config/Claude/claude_desktop_config.json`
@@ -122,7 +127,7 @@ Registered on the **Official Anthropic MCP Registry** (`io.github.khoap1220-hue/
       "command": "uvx",
       "args": [
         "--from",
-        "https://github.com/khoap1220-hue/mcp-tool-guard/releases/download/v1.0.0/mcp_tool_guard-1.0.0-py3-none-any.whl",
+        "argonmesh-mcp-guard==1.0.0",
         "mcp-tool-guard-server"
       ]
     }
@@ -206,7 +211,7 @@ src/mcp_tool_guard/
 ├── pqc_guard.py            # Pure-stdlib NIST FIPS 205 SLH-DSA-SHA2-128f & Gidney-2025/NIS2 PQC auditor
 ├── sarif.py                # OASIS SARIF v2.1.0, Verified Badge & $GITHUB_STEP_SUMMARY Markdown formatter
 ├── mcp_server.py           # Zero-dep JSON-RPC 2.0 stdio MCP server (8 read-only tools, 3 prompts, 2 resources)
-└── cli.py                  # Triple zero-dep CLIs (`mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`)
+└── cli.py                  # Zero-dep CLIs (`argonmesh-mcp-guard`, `mcp-tool-guard`, `a2a-card-guard`, `mcp-tool-guard-server`)
 ```
 
 ## License
